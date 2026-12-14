@@ -8,9 +8,9 @@ Studyboard is a local learning workspace for DeepSeek Harness: handwritten notes
 - **自由白板**：触控笔、图片、形状、箭头、文字、自动保存、PDF 导出。
 - **结构化记录**：提问卡、编号知识点、对比卡、步骤卡、图片备注；选定区域后自动排版，双击卡片编辑。
 - **金句记录**支持在画布上录入原文或把已有文本转为金句。保存后自动加入「今日复习」，背完揭开原文，再按掌握程度安排下次复习。
-- **网页学习总结（开发版）**：在 Chrome 笔记面板点「总结当前网页」，或在 DSH「材料预览」粘贴网址后点「总结网页」。主旨和要点附原文依据，记忆提示可用来复述，自测题可揭晓答案并加入「今日复习」。
+- **网页学习总结**：在 Chrome 笔记面板点「总结当前网页」，或在 DSH「材料预览」粘贴网址后点「总结网页」。主旨和要点附原文依据，记忆提示可用来复述，自测题可揭晓答案并加入「今日复习」。
 - **组件提问与备注**：选中文字、图片或一组组件向模型提问，继续追问或留下自己的备注。讨论标记跟随组件，支持已解决、重新打开和来源变化提示。
-- **AI 总结**支持按主题组织图文、保留原图、批注、拓展、互动自测和可选的间隔复习。开发版默认沿用原有提示词，也可选「速记复习」或「原理讲解」。在 DSH 的「管理模板」中可以新建、复制模板，把重复的要求写进「共用提示词」。画布和网页总结都能使用这些模板。
+- **AI 总结**支持按主题组织图文、保留原图、批注、拓展和互动自测。内置「默认模板」「速记复习」「原理讲解」三套模板。在 DSH 客户端选「总结模板 → 新建模板…」，用自己的话写学习要求，点「起草并试生成」，模型会起草提示词、按要求设置复习题，再用当前画布、材料或自填文本试用。也可以点「生成提示词」先看草稿，手动调整提示词、题型或题量，再试生成。满意后点「保存模板」，就能在 Chrome 的「总结当前网页」旁选用。「管理模板」可直接编辑内置和自定义模板。正式生成的自测题可逐道或全部加入间隔复习。
 - **自适应信息图**：总结时按内容决定是否配图、复用原图或重新组织。生成的文字、图片与关系可编辑，支持来源对照、独立重做、历史版本和图片 / PDF / 可编辑画布导出。
 - **系统学习**：在 AI 总结中选择系统学习，按主题决定机制图、论证关系、比较图或时间线；连接相关笔记、按需联网补充资料，生成可编辑论证白板。时间旅行研究区分当时的知识、解释边界与后来的修正。
 - **学习周报**：选择周次总结知识主线，逐题回忆、核对答案并记录复习表现；结合具体作答与白板修订回顾进展，保留历史版本并可下载。
@@ -24,14 +24,14 @@ Studyboard is a local learning workspace for DeepSeek Harness: handwritten notes
 
 ## 安装
 
-**4.6.0** 适配 DSH **0.2.2-rc.1**。macOS 13+ 为完整功能的首批验证平台；发布包附带 Apple Silicon / Intel 本机识别程序。Linux、Windows 的通用功能可运行，但尚未完成完整平台验收，图片识别与本机 PDF 提取会明确提示不支持。
+**4.7.0** 适配 DSH `>=0.2.2-rc.1 <0.4.0-0`（0.3.0-rc.2 已做运行时验证）。macOS 13+ 为完整功能的首批验证平台；发布包附带 Apple Silicon / Intel 本机识别程序。Linux、Windows 的通用功能可运行，但尚未完成完整平台验收，图片识别与本机 PDF 提取会明确提示不支持。
 
-桌面版在 DSH「插件」页面添加 npm 包 `dsh-learning-quirky-stuff@4.6.0`。离线安装可从 [4.6.0 发布页](https://github.com/EndWithHyphen/dsh-learning-quirky-stuff/releases/tag/v4.6.0) 下载插件 `.tgz`，解压后选择 `package` 目录。`desktop` profile 由 Electron 应用管理。
+桌面版在 DSH「插件」页面添加 npm 包 `dsh-learning-quirky-stuff@4.7.0`。离线安装可从 [4.7.0 发布页](https://github.com/EndWithHyphen/dsh-learning-quirky-stuff/releases/tag/v4.7.0) 下载插件 `.tgz`，解压后选择 `package` 目录。`desktop` profile 由 Electron 应用管理。
 
 命令行版使用独立 profile 安装：
 
 ```sh
-dsh plugin --profile studyboard add dsh-learning-quirky-stuff@4.6.0
+dsh plugin --profile studyboard add dsh-learning-quirky-stuff@4.7.0
 ```
 
 在 DSH 中启用「自定义插件市场」，打开「插件 → 发现 → 添加索引源」，可使用本项目的发布索引：
@@ -84,9 +84,11 @@ Chrome 配套为 [Release 中的独立 ZIP](https://github.com/EndWithHyphen/dsh
 
 **侧栏随手记**适合快速留下主线、联系和疑问，写入内容后自动同步到本机 DSH。
 
-在开发版中，选中网页正文，按 **Alt + Shift + Z** 做「普通摘录」，把原文存为这页画布上的文字。想背的句子按 **Alt + Shift + X** 做「金句记录」，同步后自动加入「今日复习」。Mac 的 Alt 键标为 ⌥。两个快捷键在侧栏关闭时也能用，可在 `chrome://extensions/shortcuts` 修改。打开这页的笔记后，选区旁也会出现这两个按钮。两种记录都保留原文和出处，DSH 离线时先存本机。
+选中网页正文，按 **Alt + Shift + Z** 做「普通摘录」，把原文存为这页画布上的文字。想背的句子按 **Alt + Shift + X** 做「金句记录」，同步后自动加入「今日复习」。Mac 的 Alt 键标为 ⌥。两个快捷键在侧栏关闭时也能用，可在 `chrome://extensions/shortcuts` 修改。打开这页的笔记后，选区旁也会出现这两个按钮。两种记录都保留原文和出处，DSH 离线时先存本机。
 
 在画布里选中一个普通文本框，点「转为金句」就能原地转换。在编辑文字时只选一段，点「选段记为金句」，即可保留完整段落并单独复习所选的句子。
+
+在网页划词做「金句记录」，扩展会直接显示这篇笔记的手写画布，选中新卡并移到原文开头。在底部记笔记时，金句会显示在当前底部画布中。来源链接在笔记标题下方。
 
 <img src="https://raw.githubusercontent.com/EndWithHyphen/dsh-learning-quirky-stuff/main/docs/images/chrome-sidepanel.png" alt="Chrome 侧栏：网页来源、截图入口和随手记" width="460">
 

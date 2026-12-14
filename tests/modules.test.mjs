@@ -10,7 +10,10 @@ import { LearningRuntime } from '../server/runtime.js';
 import { TOPIC_SCHEMA } from '../server/modules/topics.js';
 import { PREVIEW_SCHEMA } from '../server/modules/materials.js';
 import { PAGE_STUDY_SCHEMA } from '../server/page-study.js';
+import { TEMPLATE_PROMPT_SCHEMA } from '../server/template-prompt.js';
+import { ModelGateway } from '../server/ai/gateway.js';
 import { pageStudyResult } from './page-study-fixture.mjs';
+import { studyFixture } from './fixture.mjs';
 import { FEEDBACK_SCHEMA } from '../server/modules/feedback.js';
 import { EXPLORE_SCHEMA } from '../server/modules/explore.js';
 import { parseSubtitles } from '../shared/material-text.js';
@@ -577,6 +580,371 @@ test('同一网页按模板及其版本分别生成与复用，老总结作为�
   assert(calls.at(-1).includes(common));
   assert.equal(await run('default'), updatedDefault);
   assert.equal(calls.length, 5);
+});
+
+test('网页出题设置驱动模型与报告，逐题与整组加入复习共用原题位置', async (t) => {
+  const calls = [];
+  const gateway = new ModelGateway({});
+  gateway.text = async (options) => {
+    calls.push(options);
+    const { model, value } = pageStudyResult(options);
+    if (options.schema.properties.reviewQuestions.maxItems === 0) delete value.reviewQuestions;
+    else {
+      const q = value.reviewQuestions[0];
+      value.reviewQuestions = [
+        { ...q, kind: 'recall' },
+        { ...q, kind: 'apply', prompt: '在新情境中怎样运用？' },
+        { ...q, kind: 'apply', prompt: '条件变化后应该怎么办？' },
+        { ...q, kind: 'apply', prompt: '超过题量的题' },
+      ];
+    }
+    return { model, text: JSON.stringify(value) };
+  };
+  const { runtime, learning } = await fixture({ gateway });
+  t.after(() => runtime.dispose());
+  const template = { id: 'case-method', revision: 0, name: '案例学习', prompt: '概括这个案例。' };
+  const review = { limit: 2, kinds: ['apply'], prompt: '给出新情境，请读者判断条件。' };
+  const put = (change) =>
+    runtime.execute({ action: 'features.update', summaryTemplate: { ...template, ...change } });
+  const settings = await put({ review });
+  assert.deepEqual(settings.summaryTemplates.find((item) => item.id === template.id).review, review);
+  const material = await runtime.execute({ action: 'materials.capture', text: passage });
+  const run = async () => {
+    const job = await completed(
+      runtime,
+      await runtime.execute({ action: 'materials.study', id: material.id, templateId: template.id }),
+    );
+    assert.equal(job.status, 'done', job.error);
+    return runtime.reports.get(job.result.reportId);
+  };
+  const first = await run(),
+    qs = first.value.reviewQuestions;
+  assert.deepEqual(
+    qs.map((q) => q.kind),
+    ['apply', 'apply'],
+  );
+  assert(qs.every((q) => q.evidence[0].materialId === material.id));
+  assert.equal(calls[0].schema.properties.reviewQuestions.maxItems, 2);
+  assert.deepEqual(calls[0].schema.properties.reviewQuestions.items.properties.kind.enum, ['apply']);
+  assert(calls[0].prompt.includes(review.prompt));
+  assert.equal((await run()).id, first.id);
+  assert.equal((await learning.dashboard()).total, 0);
+  const request = { action: 'materials.enrollStudy', id: material.id, reportId: first.id };
+  for (const questionIndex of [-1, 2, '1'])
+    await assert.rejects(runtime.execute({ ...request, questionIndex }), /不存在/);
+  assert.deepEqual(await runtime.execute({ ...request, questionIndex: 1 }), {
+    added: 1,
+    total: 1,
+    suspended: 0,
+    questionStates: [null, 'enrolled'],
+  });
+  const [card] = (await learning.dashboard()).cards;
+  assert.equal(card.kind, 'apply');
+  assert.equal(card.question, qs[1].prompt);
+  assert.deepEqual(card.origin, { feature: 'preview', id: first.id, questionIndex: 1 });
+  assert.equal((await runtime.execute({ ...request, questionIndex: 1 })).added, 0);
+  assert.deepEqual(await runtime.execute(request), {
+    added: 1,
+    total: 2,
+    suspended: 0,
+    questionStates: ['enrolled', 'enrolled'],
+  });
+  await put({ review: { limit: 0 }, revision: 1 });
+  const summaryOnly = await run();
+  assert.notEqual(summaryOnly.id, first.id);
+  assert.deepEqual(summaryOnly.value.reviewQuestions, []);
+  assert.equal(calls[1].schema.properties.reviewQuestions.minItems, 0);
+  assert.equal(calls[1].schema.properties.reviewQuestions.maxItems, 0);
+  assert.equal((await run()).id, summaryOnly.id);
+  assert.equal(calls.length, 2);
+  assert.equal((await learning.dashboard()).total, 2);
+  assert.deepEqual((await runtime.reports.get(first.id)).template.review, review);
+  await learning.suspendReview({ cardId: card.id, suspended: true });
+  assert.deepEqual(
+    (await runtime.execute({ action: 'materials.get', id: material.id, studyId: first.id })).studyReport
+      .questionStates,
+    ['enrolled', 'suspended'],
+  );
+  assert.deepEqual(await runtime.execute({ ...request, questionIndex: 1 }), {
+    added: 0,
+    total: 1,
+    suspended: 1,
+    questionStates: ['enrolled', 'suspended'],
+  });
+});
+
+async function finishTrial(runtime, request) {
+  const { id } = await runtime.execute({ action: 'summaryTemplates.preview', ...request });
+  await runtime.templatePreviews.jobs.get(id).task;
+  const state = await runtime.execute({ action: 'summaryTemplates.previewStatus', id });
+  await runtime.execute({ action: 'summaryTemplates.closePreview', id });
+  return state;
+}
+
+test('按要求起草可从空白开始或修订现有提示词，使用当前模型并保留未指定的出题设置', async (t) => {
+  const calls = [],
+    gateway = new ModelGateway({});
+  const keep = { limit: 'keep', kinds: [], replacePrompt: false, prompt: '' };
+  let suggestion = { prompt: '先列出关键条件，再解释材料中的依据。', review: keep };
+  gateway.text = async (options) => {
+    calls.push(options);
+    return { text: JSON.stringify(suggestion), model: { id: 'test' } };
+  };
+  const { runtime, learning, note } = await fixture({ gateway });
+  t.after(() => runtime.dispose());
+  const webRoute = { provider: 'fixture', model: 'web-model' },
+    canvasRoute = { provider: 'other', model: 'canvas-model' };
+  const baseline = { limit: 3, kinds: ['explain'], prompt: '优先提问因果关系。' };
+  await runtime.execute({
+    action: 'features.update',
+    models: { preview: webRoute },
+    summaryTemplate: {
+      id: 'existing',
+      revision: 0,
+      name: '课堂',
+      prompt: '原来的总结方式。',
+      review: baseline,
+    },
+    summaryTemplateCommon: { prompt: '仅正式总结使用的共用指令', revision: 0 },
+  });
+  const expectedSettings = runtime.config.get();
+  const request = {
+    action: 'summaryTemplates.draftPrompt',
+    surface: 'web',
+    requirements: '围绕适用条件帮助我理解文章。',
+  };
+  const first = await finishTrial(runtime, {
+    ...request,
+    text: '不会发送的试用正文',
+    url: 'https://example.test/private-trial',
+    boardId: note.id,
+  });
+  assert.equal(first.status, 'done', first.error);
+  assert.deepEqual(first.result, { prompt: suggestion.prompt, review: null });
+  assert.equal(calls[0].schema, TEMPLATE_PROMPT_SCHEMA);
+  assert.deepEqual(calls[0].route, webRoute);
+  assert(calls[0].prompt.includes(request.requirements));
+  for (const unrelated of [
+    '不会发送的试用正文',
+    'https://example.test/private-trial',
+    '仅正式总结使用的共用指令',
+    '原来的总结方式。',
+    passage,
+  ])
+    assert(!calls[0].prompt.includes(unrelated));
+  const draft = { prompt: '我手动编辑过的总结提示词。', review: baseline };
+  suggestion = { prompt: '在原提纲上增加适用条件。', review: { ...keep, kinds: ['apply'] } };
+  const revised = await finishTrial(runtime, {
+    ...request,
+    surface: 'canvas',
+    route: canvasRoute,
+    draft,
+    requirements: '把题型换成应用题。',
+  });
+  assert.deepEqual(calls.at(-1).route, canvasRoute);
+  assert(calls.at(-1).prompt.includes(draft.prompt));
+  assert.deepEqual(revised.result, { prompt: suggestion.prompt, review: { ...baseline, kinds: ['apply'] } });
+  suggestion.review = { ...keep, limit: 'auto', replacePrompt: true, prompt: '' };
+  assert.deepEqual((await finishTrial(runtime, { ...request, draft })).result.review, {
+    limit: null,
+    kinds: ['explain'],
+    prompt: '',
+  });
+  suggestion.review = { ...keep, limit: '0' };
+  assert.deepEqual((await finishTrial(runtime, { ...request, draft })).result.review, { limit: 0 });
+  suggestion.review = {
+    limit: '2',
+    kinds: ['apply'],
+    replacePrompt: true,
+    prompt: '考一个没有在原文出现的情境。',
+  };
+  assert.deepEqual(
+    (await finishTrial(runtime, { ...request, draft: { ...draft, review: { limit: 0 } } })).result.review,
+    { limit: 2, kinds: ['apply'], prompt: suggestion.review.prompt },
+  );
+  assert.deepEqual(runtime.config.get(), expectedSettings);
+  assert.deepEqual(await runtime.repositories.reports.list(), []);
+  assert.deepEqual(runtime.tasks.list(), []);
+  assert.equal((await learning.dashboard()).total, 0);
+});
+
+test('起草失败或取消可重新尝试，关闭窗口后丢弃迟到结果', async (t) => {
+  const gateway = new ModelGateway({});
+  const { runtime } = await fixture({ gateway });
+  t.after(() => runtime.dispose());
+  const request = {
+    action: 'summaryTemplates.draftPrompt',
+    surface: 'web',
+    requirements: '写成适合初学者的模板。',
+  };
+  const good = {
+    prompt: '先解释概念，再用原文实例说明原理。',
+    review: { limit: 'keep', kinds: [], replacePrompt: false, prompt: '' },
+  };
+  let answer = { ...good, prompt: ' ' },
+    calls = 0;
+  gateway.text = async () => {
+    calls++;
+    return { text: JSON.stringify(answer) };
+  };
+  assert.equal((await finishTrial(runtime, { ...request, requirements: '  ' })).status, 'error');
+  assert.equal(calls, 0);
+  assert.equal((await finishTrial(runtime, request)).status, 'error');
+  answer = { ...good, review: { ...good.review, limit: '12' } };
+  assert.equal((await finishTrial(runtime, request)).status, 'error');
+  answer = good;
+  assert.equal((await finishTrial(runtime, request)).result.prompt, good.prompt);
+  const gate = Promise.withResolvers(),
+    started = Promise.withResolvers();
+  gateway.text = async (options) => {
+    started.resolve(options.signal);
+    await gate.promise;
+    return { text: JSON.stringify(good) };
+  };
+  const { id } = await runtime.execute(request),
+    signal = await started.promise;
+  const work = runtime.templatePreviews.jobs.get(id).task;
+  try {
+    await runtime.execute({ action: 'summaryTemplates.closePreview', id });
+    assert(signal.aborted);
+  } finally {
+    gate.resolve();
+    await work;
+  }
+  await assert.rejects(runtime.execute({ action: 'summaryTemplates.previewStatus', id }), /已结束/);
+  assert.equal(runtime.config.get().summaryTemplates, undefined);
+});
+
+test('草稿可试用文本、当前材料与网址，复用正式规则，只有显式保存才更新模板', async (t) => {
+  const calls = [];
+  const { runtime, learning } = await fixture({
+    gateway: {
+      async json(o) {
+        calls.push(o);
+        return pageStudyResult(o);
+      },
+    },
+  });
+  t.after(() => runtime.dispose());
+  const saved = { id: 'test-trials', name: '案例', revision: 0, prompt: '按案例总结。' };
+  await runtime.execute({
+    action: 'features.update',
+    summaryTemplate: saved,
+    summaryTemplateCommon: { revision: 0, prompt: '每个要点列出依据。' },
+    models: { preview: { provider: 'fixture', model: 'test-route' } },
+  });
+  const material = await runtime.execute({ action: 'materials.capture', title: '选定材料', text: passage });
+  const settings = runtime.config.get(),
+    draft = {
+      prompt: '先分析限制条件。',
+      review: { kinds: ['apply'], limit: 1, prompt: '结合新案例来问。' },
+    };
+  for (const input of [
+    { text: '仅用于试生成的原文。' },
+    { materialId: material.id },
+    { url: 'https://example.test/trial' },
+  ]) {
+    const state = await finishTrial(runtime, { surface: 'web', draft, ...input });
+    assert.equal(state.status, 'done', state.error);
+    assert.deepEqual(
+      state.result.study.reviewQuestions.map((q) => q.kind),
+      ['apply'],
+    );
+    const last = calls.at(-1);
+    assert.deepEqual(last.route, { provider: 'fixture', model: 'test-route' });
+    for (const expected of [
+      draft.prompt,
+      draft.review.prompt,
+      settings.summaryTemplateCommon.prompt,
+      input.text || passage,
+    ])
+      assert(last.prompt.includes(expected));
+  }
+  const textOnly = await finishTrial(runtime, {
+    surface: 'web',
+    draft: { ...draft, review: { limit: 0 } },
+    materialId: material.id,
+  });
+  assert.deepEqual(textOnly.result.study.reviewQuestions, []);
+  assert.deepEqual(await runtime.config.get(), settings);
+  assert.deepEqual(await runtime.repositories.reports.list(), []);
+  assert.deepEqual(await runtime.repositories.materials.list(), [material]);
+  assert.deepEqual(runtime.tasks.list(), []);
+  assert.equal((await learning.dashboard()).total, 0);
+  assert.equal(runtime.templatePreviews.jobs.size, 0);
+  await assert.rejects(
+    runtime.execute({
+      action: 'summaryTemplates.preview',
+      surface: 'web',
+      text: '试用正文',
+      draft: { prompt: ' ' },
+    }),
+    /模板提示词/,
+  );
+  await runtime.execute({ action: 'features.update', summaryTemplate: { ...saved, revision: 1, ...draft } });
+  assert.equal(runtime.config.summaryTemplate(saved.id).revision, 2);
+});
+
+test('画布试用草稿按选区传图和指定模型，关闭会取消请求且迟到的结果不能写入笔记', async (t) => {
+  let last, enter, finish;
+  const started = new Promise((resolve) => {
+    enter = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  let delay = false;
+  const { runtime, store, note } = await fixture({
+    gateway: {
+      async text(o) {
+        last = o;
+        if (delay) {
+          enter();
+          await gate;
+        }
+        return { text: JSON.stringify(studyFixture), model: { id: 'canvas' } };
+      },
+    },
+  });
+  t.after(() => {
+    finish();
+    return runtime.dispose();
+  });
+  const b = await store.read(note.id);
+  const draft = { prompt: '说明适用的条件。', review: { limit: 0 } },
+    route = { provider: 'local', model: 'canvas' };
+  const base = { surface: 'canvas', draft, route };
+  const request = {
+    ...base,
+    boardId: b.id,
+    revision: b.revision,
+    scope: 'selection',
+    elements: b.scene.elements,
+    images: [{ mimeType: 'image/png', data: 'YWJj' }],
+    instructions: '注意因果',
+  };
+  const first = await finishTrial(runtime, request);
+  assert.equal(first.status, 'done', first.error);
+  assert.deepEqual(first.result.study.questions, []);
+  assert.deepEqual(last.route, route);
+  assert.deepEqual(last.images, request.images);
+  assert(
+    last.prompt.includes(passage) && last.prompt.includes('选中区域') && last.prompt.includes('注意因果'),
+  );
+  assert.equal((await finishTrial(runtime, { ...request, revision: b.revision + 1 })).status, 'error');
+  const sample = await finishTrial(runtime, { ...base, text: '临时试用文本' });
+  assert.equal(sample.status, 'done', sample.error);
+  assert(last.prompt.includes('临时试用文本') && !last.prompt.includes(passage));
+  delay = true;
+  const { id } = await runtime.execute({ action: 'summaryTemplates.preview', ...request });
+  await started;
+  await runtime.execute({ action: 'summaryTemplates.closePreview', id });
+  assert(last.signal.aborted);
+  finish();
+  await assert.rejects(runtime.execute({ action: 'summaryTemplates.previewStatus', id }), /已结束/);
+  assert.deepEqual((await store.read(note.id)).summaries, []);
+  assert.deepEqual((await runtime.backup()).reports, []);
+  assert.equal((await runtime.config.get()).summaryTemplates, undefined);
 });
 
 test('取消网页总结会丢弃迟到的模型结果，已读取的材料仍可重试', async (t) => {

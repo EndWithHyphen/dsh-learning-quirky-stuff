@@ -9,6 +9,7 @@ import { LibraryStore } from '../core.js';
 import { LearningStore } from '../learning.js';
 import { SummaryJobs } from '../model.js';
 import { studyFixture } from '../tests/fixture.mjs';
+import { infographicFixture } from '../tests/infographic-fixture.mjs';
 import { LearningRuntime } from '../server/runtime.js';
 import { CaptureServer } from '../capture-server.js';
 import { excalidrawChinese } from './excalidraw-locale.mjs';
@@ -18,13 +19,20 @@ import { checkSelectionCapture } from '../tests/browser/selection-capture.mjs';
 import {
   checkPageStudy,
   checkCanvasTemplate,
+  checkDesktopTemplateInChrome,
+  checkManagedPresets,
   testArticleUrl,
   testTemplatePrompt,
   testCommonPrompt,
   canvasTemplatePrompt,
+  canvasRequirements,
+  caseRequirements,
+  casePrompt,
+  refinedRequirements,
 } from '../tests/browser/page-study.mjs';
 import { pageStudyResult } from '../tests/page-study-fixture.mjs';
 import { PAGE_STUDY_SCHEMA } from '../server/page-study.js';
+import { TEMPLATE_PROMPT_SCHEMA } from '../server/template-prompt.js';
 const root = resolve('.'),
   temp = await mkdtemp(join(tmpdir(), 'studyboard-browser-')),
   extension = join(temp, 'extension');
@@ -33,7 +41,9 @@ await cp('chrome-extension', extension, {
   filter: (src) => !/(?:connection\.json(?:\.bak)?|\.log)$/.test(src),
 });
 let retryTestCalls = 0;
+let trialRetries = 0;
 const studyPrompts = [];
+const authoringPrompts = [];
 const store = await new LibraryStore(join(temp, 'data')).init(),
   learning = await new LearningStore(store).init(),
   runtime = await new LearningRuntime({ llm: { listProviders: () => [] } }, store, learning, {
@@ -50,12 +60,44 @@ const store = await new LibraryStore(join(temp, 'data')).init(),
     },
     gateway: {
       async json(options) {
-        assert.equal(options.schema, PAGE_STUDY_SCHEMA);
+        if (options.schema === TEMPLATE_PROMPT_SCHEMA) {
+          authoringPrompts.push(options.prompt);
+          assert(!options.prompt.includes('试生成重试样本'));
+          if (options.prompt.includes(caseRequirements)) {
+            if (authoringPrompts.filter((p) => p.includes(caseRequirements)).length === 1)
+              throw new Error('起草暂时失败，可以重试');
+            return {
+              value: {
+                prompt: casePrompt,
+                review: { limit: '2', kinds: ['apply'], replacePrompt: true, prompt: '用另一种情境提问。' },
+              },
+            };
+          }
+          const revise = options.prompt.includes(refinedRequirements);
+          if (revise) assert(options.prompt.includes('每个结论附一句原文。'));
+          else assert(options.prompt.includes(canvasRequirements));
+          return {
+            value: {
+              prompt: revise
+                ? casePrompt + ' 每个结论附一句原文。'
+                : '按实验假设和原文证据分节，说明观察结果能支持什么结论。',
+              review: { limit: '0', kinds: [], replacePrompt: false, prompt: '' },
+            },
+          };
+        }
+        assert.equal(options.schema.properties.overview, PAGE_STUDY_SCHEMA.properties.overview);
         assert(options.prompt.includes('先尝试回忆，再核对资料。'));
+        if (options.prompt.includes('试生成重试样本') && trialRetries++ === 0)
+          throw new Error('模型暂时不可用，请重试');
         studyPrompts.push(options.prompt);
         return pageStudyResult(options);
       },
       async text(options) {
+        if (options.schema?.properties.concepts)
+          return {
+            text: JSON.stringify({ ...studyFixture, infographics: [infographicFixture('W01')] }),
+            model: { id: 'fixture', name: '画布试用模型' },
+          };
         if (options.prompt.includes('用户问题：重试功能验证问题') && retryTestCalls++ === 0)
           throw new Error('模拟首次调用失败');
         return {
@@ -92,7 +134,7 @@ for (const file of ['options.html', 'options.js'])
     (await readFile(join(extension, file), 'utf8')).replaceAll('43127', String(bridge.port)),
   );
 const manifest = JSON.parse(await readFile(join(extension, 'manifest.json')));
-manifest.host_permissions = ['http://127.0.0.1/*'];
+manifest.host_permissions = ['http://127.0.0.1/*', 'https://reading.example.test/*'];
 await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
 // Playwright sends key events to page renderers. Expose the registered Chrome command callback only in the QA copy.
 await writeFile(join(extension, 'background.js'), '\nglobalThis.__qaCommand = handleCommand;\n', {
@@ -607,6 +649,12 @@ try {
   assert.equal(canvasPrompts.length, 1);
   for (const text of [canvasTemplatePrompt, testCommonPrompt, '关注实验的条件。'])
     assert(canvasPrompts[0].includes(text));
+  await checkDesktopTemplateInChrome(panel, dsh, learning);
+  assert.equal(authoringPrompts.filter((p) => p.includes(caseRequirements)).length, 2);
+  assert.equal(authoringPrompts.filter((p) => p.includes(refinedRequirements)).length, 1);
+  assert.equal(authoringPrompts.filter((p) => p.includes(canvasRequirements)).length, 2);
+  assert(studyPrompts.some((prompt) => prompt.includes(casePrompt + ' 每个结论附一句原文。')));
+  await checkManagedPresets(panel, dsh, runtime);
   await checkSelectionCapture({ panel, article, options, tab, store, learning, note: oldNote, dsh });
   await dsh.getByRole('button', { name: '断开此连接', exact: true }).click();
   await dsh.getByText('尚未连接浏览器。', { exact: true }).waitFor();

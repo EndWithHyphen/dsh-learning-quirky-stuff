@@ -64,6 +64,8 @@ const chromeBuild = await build({
   plugins: [excalidrawChinese(), excalidrawCancellation()],
   logLevel: 'warning',
 });
+// Older development builds placed the desktop template editor in the unpacked extension.
+await rm('chrome-extension/template-editor.js', { force: true });
 await writeFile('dist/chrome-metafile.json', JSON.stringify(chromeBuild.metafile));
 await cp('node_modules/@excalidraw/excalidraw/dist/prod/fonts', 'chrome-extension/assets/fonts', {
   recursive: true,

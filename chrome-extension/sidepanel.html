@@ -8,84 +8,140 @@
     <link rel="stylesheet" href="preview-panel.css" />
   </head>
   <body>
+    <svg class="panel-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-region" viewBox="0 0 24 24">
+        <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M9 9h6v6H9z" />
+      </symbol>
+      <symbol id="i-page" viewBox="0 0 24 24">
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M3 9h18" />
+      </symbol>
+      <symbol id="i-summary" viewBox="0 0 24 24">
+        <path d="m15 3 1.3 3.7L20 8l-3.7 1.3L15 13l-1.3-3.7L10 8l3.7-1.3zM4 8h3m-3 5h6m-6 5h14" />
+      </symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></symbol>
+      <symbol id="i-dock" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M3 14h18" />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <circle cx="5" cy="12" r="1" />
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="19" cy="12" r="1" />
+      </symbol>
+      <symbol id="i-focus" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7" /></symbol>
+      <symbol id="i-keys" viewBox="0 0 24 24">
+        <rect x="2" y="5" width="20" height="14" rx="3" />
+        <path d="M6 10h1m3 0h1m3 0h1m3 0h.1M7 14h10" />
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6" /></symbol>
+      <symbol id="i-tiles" viewBox="0 0 24 24">
+        <rect x="3" y="4" width="8" height="7" rx="1.4" />
+        <rect x="3" y="14" width="8" height="6" rx="1.4" />
+        <path d="M15 8h6m-3-3v6m-3 6h6" />
+      </symbol>
+    </svg>
     <header class="brand">
-      <div><span class="logo">▤</span><strong>边看边记</strong></div>
+      <div class="brand-name">
+        <img src="icons/icon-32.png" width="21" height="21" alt="" /><strong>边看边记</strong>
+      </div>
       <div class="brand-actions">
-        <a
-          class="manual-link"
-          href="help.html"
-          target="_blank"
-          rel="noopener"
-          title="学习画板使用说明"
-          aria-label="使用说明"
-          >说明</a
-        >
-        <a class="manual-link" href="options.html" target="_blank" rel="noopener" title="浏览器连接设置"
-          >连接</a
-        >
-        <button id="dock-mode" title="从网页底部打开笔记">底部打开</button
-        ><button id="retry" title="重新连接和同步">↻</button
-        ><button id="close-dock" title="关闭底部笔记" aria-label="关闭底部笔记" hidden>×</button>
+        <button id="dock-mode" title="从网页底部打开笔记">
+          <svg class="panel-icon" aria-hidden="true"><use href="#i-dock" /></svg
+          ><span id="dock-label">底部打开</span>
+        </button>
+        <details class="panel-menu" id="panel-menu">
+          <summary title="更多选项" aria-label="更多选项">
+            <svg class="panel-icon" aria-hidden="true"><use href="#i-more" /></svg>
+          </summary>
+          <div class="panel-menu-items">
+            <button id="retry" type="button">重新连接并同步</button>
+            <a href="options.html" target="_blank" rel="noopener">连接设置</a>
+            <a href="help.html" target="_blank" rel="noopener">使用说明</a>
+          </div>
+        </details>
+        <button id="close-dock" title="关闭底部笔记" aria-label="关闭底部笔记" hidden>×</button>
       </div>
     </header>
     <main>
       <section id="empty">
-        <div class="empty-icon">✎</div>
-        <h1>看见想法，顺手记下</h1>
+        <h1>打开网页笔记</h1>
         <p>在文章或视频网页按 <kbd>⌘ Shift Y</kbd>，或点击扩展图标，打开当前页的笔记。</p>
       </section>
       <section id="workspace" hidden>
         <div class="workspace-tools">
-          <div class="source">
-            <span>当前笔记</span>
+          <div class="note-heading">
             <h1 id="title"></h1>
-            <a id="source" target="_blank" rel="noreferrer"></a>
+            <div class="source-meta">
+              <a id="source" target="_blank" rel="noreferrer"
+                ><span id="source-host"></span
+                ><svg class="panel-icon" aria-hidden="true"><use href="#i-external" /></svg
+              ></a>
+              <div id="status" role="status" aria-live="polite"></div>
+            </div>
           </div>
-          <div id="status" role="status" aria-live="polite"></div>
           <div id="error" role="alert" hidden></div>
           <div class="capture-buttons">
-            <button
-              id="capture-region"
-              title="区域截图（Option/Alt + Shift + S）"
-              aria-keyshortcuts="Alt+Shift+S"
-              aria-label="区域截图"
-            >
-              <span>▧ 区域截图</span><kbd data-shot-key="region">⌥⇧S</kbd></button
-            ><button
-              id="capture-full"
-              title="可见页截图（Option/Alt + Shift + V）"
-              aria-keyshortcuts="Alt+Shift+V"
-              aria-label="可见页截图"
-            >
-              <span>▣ 可见页截图</span><kbd data-shot-key="full">⌥⇧V</kbd>
-            </button>
-            <label id="study-template-field" hidden
-              >总结模板
-              <select id="study-template">
-                <option value="default">默认模板</option>
-              </select>
-            </label>
-            <button
-              id="study-current-page"
-              type="button"
-              hidden
-              disabled
-              title="读取当前页正文或字幕，用所选模型整理要点和自测题"
-            >
-              总结当前网页
-            </button>
+            <div class="shot-actions">
+              <button
+                id="capture-region"
+                title="区域截图（Option/Alt + Shift + S）"
+                aria-keyshortcuts="Alt+Shift+S"
+                aria-label="区域截图"
+              >
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-region" /></svg
+                ><span>区域<span class="shot-suffix">截图</span></span>
+              </button>
+              <button
+                id="capture-full"
+                title="可见页截图（Option/Alt + Shift + V）"
+                aria-keyshortcuts="Alt+Shift+V"
+                aria-label="可见页截图"
+              >
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-page" /></svg
+                ><span>可见页<span class="shot-suffix">截图</span></span>
+              </button>
+            </div>
+            <div id="study-actions" hidden>
+              <label id="study-template-field" title="选择总结模板">
+                <select id="study-template" aria-label="总结模板">
+                  <option value="default">默认模板</option>
+                </select>
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-down" /></svg>
+              </label>
+              <button
+                id="study-current-page"
+                type="button"
+                disabled
+                title="读取当前页正文或字幕，用所选模型整理要点和自测题"
+                aria-label="总结当前网页"
+              >
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-summary" /></svg
+                ><span>总结<span class="shot-suffix">当前</span>网页</span>
+              </button>
+            </div>
           </div>
           <button id="cancel-capture" hidden>取消截图 · Esc</button>
           <div id="pending-image" hidden></div>
-          <nav class="mode-tabs" role="tablist" aria-label="记录方式">
-            <button id="tab-canvas" role="tab" aria-controls="canvas-section" aria-selected="true">
-              手写画布</button
-            ><button id="tab-notes" role="tab" aria-controls="notes-section" aria-selected="false">
-              随手记</button
-            ><button id="tab-preview" role="tab" aria-controls="preview-section" aria-selected="false" hidden>
-              材料预览
-            </button>
-          </nav>
+          <div class="workspace-nav">
+            <nav class="mode-tabs" role="tablist" aria-label="记录方式">
+              <button id="tab-canvas" role="tab" aria-controls="canvas-section" aria-selected="true">
+                手写画布</button
+              ><button id="tab-notes" role="tab" aria-controls="notes-section" aria-selected="false">
+                随手记</button
+              ><button
+                id="tab-preview"
+                role="tab"
+                aria-controls="preview-section"
+                aria-selected="false"
+                hidden
+              >
+                材料预览
+              </button>
+            </nav>
+            <div id="canvas-actions" role="group" aria-label="画布操作"></div>
+          </div>
         </div>
         <div class="workspace-body">
           <section id="canvas-section" role="tabpanel" aria-labelledby="tab-canvas">
@@ -98,11 +154,14 @@
                 title="笔记已保存到 DSH"
               ></span
               ><span id="focus-note-title"></span
-              ><button id="focus-capture-region" aria-label="区域截图" title="区域截图（⌥⇧S）">▧ 区域</button
+              ><button id="focus-capture-region" aria-label="区域截图" title="区域截图（⌥⇧S）">
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-region" /></svg>区域</button
               ><button id="focus-capture-full" aria-label="可见页截图" title="可见页截图（⌥⇧V）">
-                ▣ 可见页</button
-              ><button id="focus-learning" title="学习控件" aria-label="学习控件">＋ 学习</button
-              ><button id="focus-help" title="画布快捷键" aria-label="画布快捷键">?</button
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-page" /></svg>可见页</button
+              ><button id="focus-learning" title="学习控件" aria-label="学习控件">
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-tiles" /></svg>学习</button
+              ><button id="focus-help" title="画布快捷键" aria-label="画布快捷键">
+                <svg class="panel-icon" aria-hidden="true"><use href="#i-keys" /></svg></button
               ><button id="focus-exit" title="退出专注（Esc）">退出专注</button>
             </div>
             <div id="focus-error" role="alert" hidden>
@@ -142,7 +201,6 @@
             </details>
           </section>
         </div>
-        <footer>画布可手写、圈画、贴图。与 DSH 使用同一篇笔记，可继续总结、复习和导出白板 PDF。</footer>
       </section>
     </main>
     <dialog id="image-dialog">

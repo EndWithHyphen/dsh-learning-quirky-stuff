@@ -2,8 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { atomicWrite } from '../core.js';
 import { FEATURE_IDS } from '../shared/features.js';
-import { SUMMARY_PRESETS, resolveSummaryTemplate, summaryTemplates } from '../shared/summary-templates.js';
+import {
+  DEFAULT_SUMMARY_TEMPLATE,
+  SUMMARY_PRESETS,
+  resolveSummaryTemplate,
+  summaryTemplates,
+} from '../shared/summary-templates.js';
 import { requiredText } from './lib/values.js';
+import { normalizeTemplateReview } from '../shared/template-review.js';
+
+function validateTemplatePrompt(id, prompt) {
+  if (id !== DEFAULT_SUMMARY_TEMPLATE.id || prompt !== '') requiredText(prompt, '模板提示词', 12000);
+}
 
 function changeTemplate(custom, change) {
   const { id, revision } = change || {};
@@ -14,27 +24,32 @@ function changeTemplate(custom, change) {
     revision < 0
   )
     throw new Error('总结模板编号或版本无效');
-  if (SUMMARY_PRESETS.some((item) => item.id === id)) throw new Error('内置模板可复制后修改');
-  const current = custom.find((item) => item.id === id);
+  const preset = SUMMARY_PRESETS.find((item) => item.id === id);
+  const saved = custom.find((item) => item.id === id);
+  const current = saved ?? preset;
   if (change.remove !== undefined && typeof change.remove !== 'boolean') throw new Error('模板操作无效');
+  if (preset && change.remove) throw new Error('内置模板不能删除');
+  if (preset && revision === 0) throw new Error('这套内置模板已存在，请在管理模板中编辑');
   if (change.remove && !current) return custom;
+  const review = change.review === undefined ? current?.review : normalizeTemplateReview(change.review);
   if (
     !change.remove &&
     current &&
     typeof change.name === 'string' &&
     current.name === change.name.trim() &&
-    current.prompt === change.prompt
+    current.prompt === change.prompt &&
+    JSON.stringify(current.review ?? null) === JSON.stringify(review ?? null)
   )
     return custom;
   if (revision !== (current?.revision ?? 0))
     throw new Error('模板已在其他窗口修改或删除，请重新打开模板管理');
   if (change.remove) return custom.filter((item) => item.id !== id);
   const name = requiredText(change.name, '模板名称', 80);
-  requiredText(change.prompt, '模板提示词', 12000);
+  validateTemplatePrompt(id, change.prompt);
   if (summaryTemplates(custom).some((item) => item.id !== id && item.name === name))
     throw new Error('已有同名模板，请换一个名称');
-  const next = { id, name, prompt: change.prompt, revision: revision + 1 };
-  return current ? custom.map((item) => (item.id === id ? next : item)) : [...custom, next];
+  const next = { id, name, prompt: change.prompt, revision: revision + 1, ...(review ? { review } : {}) };
+  return saved ? custom.map((item) => (item.id === id ? next : item)) : [...custom, next];
 }
 
 function changeCommonPrompt(previous = { prompt: '', revision: 0 }, change) {
@@ -80,7 +95,15 @@ export class FeatureConfig {
     return this.value.features[id] === true;
   }
   summaryTemplate(id) {
-    const template = resolveSummaryTemplate(id, this.value.summaryTemplates);
+    return this.withCommon(resolveSummaryTemplate(id, this.value.summaryTemplates));
+  }
+  draftTemplate(draft) {
+    if (this.loadError) throw new Error('模板配置读取失败');
+    validateTemplatePrompt(draft?.id, draft?.prompt);
+    const review = normalizeTemplateReview(draft.review);
+    return this.withCommon({ prompt: draft.prompt, ...(review ? { review } : {}) });
+  }
+  withCommon(template) {
     const common = this.value.summaryTemplateCommon;
     if (common?.revision) template.common = { ...common };
     return template;

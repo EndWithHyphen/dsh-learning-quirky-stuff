@@ -8,6 +8,7 @@ import {
   selectionMenuClick,
   selectionShortcut,
 } from '../chrome-extension/selection-capture.js';
+import { quoteLocationKey, seenQuoteKey } from '../chrome-extension/tab-notes.js';
 
 function area(values = {}) {
   return {
@@ -15,7 +16,7 @@ function area(values = {}) {
     get: async (key) => ({ [key]: values[key] }),
     set: async (changes) => Object.assign(values, changes),
     remove: async (key) => {
-      delete values[key];
+      for (const k of Array.isArray(key) ? key : [key]) delete values[k];
     },
   };
 }
@@ -23,13 +24,19 @@ function extension(t) {
   const local = area({ bridgeConnection: { port: 43127, protocol: 2, token: 'a'.repeat(64) } }),
     session = area();
   const tab = { id: 5, windowId: 1, title: '读书札记', url: 'https://example.test/read' };
-  const state = { tab, local, session, calls: [], scripts: [], titles: [], menus: new Map() };
+  const state = { tab, local, session, calls: [], scripts: [], titles: [], opened: [], menus: new Map() };
   const runtime = { sendMessage: async (m) => state.panel?.(m) };
   const previous = globalThis.chrome;
   globalThis.chrome = {
     runtime,
     storage: { local, session },
     tabs: { get: async () => state.tab, query: async () => [state.tab] },
+    sidePanel: {
+      setOptions: async () => {},
+      open: async ({ tabId }) => {
+        state.opened.push(tabId);
+      },
+    },
     action: { setBadgeText: async () => {}, setTitle: async ({ title }) => state.titles.push(title) },
     scripting: {
       executeScript: async (script) => {
@@ -90,6 +97,7 @@ test('右键菜单保留当前选区的空白、所在框架的链接和标签�
   assert.equal(s.calls[0].url, s.tab.url);
   assert.equal(s.calls[0].reuseId, 'chosen-note');
   assert.equal(s.calls[0].kind, 'excerpt');
+  assert.deepEqual(s.opened, []);
   assert.ok(s.titles.at(-1).includes('已摘录到画布'));
   s.noFrameAccess = true;
   await selectionMenuClick(
@@ -98,6 +106,7 @@ test('右键菜单保留当前选区的空白、所在框架的链接和标签�
   );
   assert.equal(s.calls[1].text, '另一框架所选的原句。');
   assert.equal(s.calls[1].kind, 'quote');
+  assert.deepEqual(s.opened, [s.tab.id]);
   await selectionMenuClick({ ...info, editable: true }, s.tab);
   s.noFrameAccess = false;
   s.selection = { editable: true, text: '', url: frameUrl };
@@ -108,6 +117,29 @@ test('右键菜单保留当前选区的空白、所在框架的链接和标签�
   await assert.rejects(recordSelection(s.tab, ' \n\t'), /选中/);
   assert.equal(s.calls.length, 2);
   assert.deepEqual(s.local.values.pendingSelectionQuotes, []);
+});
+
+test('金句定位属于来源笔记，离线旧回执不抢走新目标，永久删除后清理定位记录', async (t) => {
+  const s = extension(t),
+    key = quoteLocationKey('new-note');
+  s.offline = true;
+  assert((await recordSelection(s.tab, '第一条', s.tab.url, 'quote')).queued);
+  const delayed = s.local.values.pendingSelectionQuotes[0];
+  delayed.capturedAt = 1;
+  assert.equal(s.local.values[key], undefined);
+  s.offline = false;
+  await recordSelection(s.tab, '第二条', s.tab.url, 'quote');
+  const latest = s.calls.at(-1).requestId,
+    opened = s.opened.length;
+  assert.equal(s.local.values[key].elementId, latest);
+  await retrySelections();
+  assert.equal(s.local.values[key].requestId, latest);
+  assert.equal(s.opened.length, opened, 'An alarm retry does not open a panel');
+  const seen = seenQuoteKey('new-note');
+  s.local.values[seen] = s.local.values[key].elementId;
+  await forgetPurgedSelections(new Set(['new-note']), new Set());
+  assert.equal(s.local.values[key], undefined);
+  assert.equal(s.local.values[seen], undefined);
 });
 
 test('离线选区重试沿用原编号，切页后不会写入新笔记或更改新标签的绑定', async (t) => {
@@ -175,6 +207,7 @@ test('两条划词快捷键直接保存各自类型，只读取当前页的正�
     ],
   );
   assert(s.scripts.some((script) => script.args[0] === 'read-focused'));
+  assert.deepEqual(s.opened, [s.tab.id]);
   for (const selection of [
     { editable: true },
     { unavailable: true },
@@ -182,10 +215,26 @@ test('两条划词快捷键直接保存各自类型，只读取当前页的正�
     { url: 'https://example.test/old', text: '旧地址' },
   ]) {
     s.selection = { url: s.tab.url, ...selection };
-    await selectionShortcut('studyboard-clip-selection', s.tab);
+    await selectionShortcut('studyboard-quote-selection', s.tab);
   }
   await selectionShortcut('unknown', s.tab);
   assert.equal(s.calls.length, 2);
+  assert.deepEqual(s.opened, [s.tab.id]);
+});
+
+test('金句使用已经打开的底部画布，普通摘录保留阅读视图', async (t) => {
+  const s = extension(t);
+  s.session.values['reading-tab:5'] = { id: 'dock-note', url: s.tab.url };
+  s.panel = ({ item }) => ({
+    handled: true,
+    ok: true,
+    value: { id: item.reuseId, quoteId: item.requestId, url: item.url, title: item.title, revision: 8 },
+  });
+  s.selection = { text: '要记住的原文。', url: s.tab.url, docked: true };
+  await selectionShortcut('studyboard-quote-selection', s.tab);
+  assert.equal(s.local.values[quoteLocationKey('dock-note')].revision, 8);
+  await recordSelection(s.tab, '随手存下一段。');
+  assert.deepEqual(s.opened, []);
 });
 
 test('升级后离线队列中原来的金句仍通过原接口同步', async (t) => {

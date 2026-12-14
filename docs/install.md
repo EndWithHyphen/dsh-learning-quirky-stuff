@@ -4,15 +4,15 @@
 
 源码开发与独立命令行环境使用 Node.js 24+，与复习库 `ts-fsrs 6` 的运行要求一致。桌面版使用 DSH 提供的运行时。Node.js 22 仍在 CI 中执行兼容性回归，但不作为正式构建环境。
 
-已验证宿主版本为 0.2.2-rc.1。桌面版：将发布包解压，在 DSH「插件」页面添加本地插件，选择解压后的 `package` 目录。桌面版的 `desktop` profile 由 Electron 应用独占管理，不应通过 CLI 修改。
+已验证的宿主版本为 0.2.2-rc.1 与 0.3.0-rc.2。桌面版：将发布包解压，在 DSH「插件」页面添加本地插件，选择解压后的 `package` 目录。桌面版的 `desktop` profile 由 Electron 应用独占管理，不应通过 CLI 修改。
 
 命令行版可在独立的 `studyboard` profile 安装：
 
 ```sh
-dsh plugin --profile studyboard add dsh-learning-quirky-stuff@4.6.0
+dsh plugin --profile studyboard add dsh-learning-quirky-stuff@4.7.0
 ```
 
-桌面版也可在「插件」页面添加同名 npm 包。安装后启用学习画板，打开主面板。如需从本地文件安装，请从 [4.6.0 发布页](https://github.com/EndWithHyphen/dsh-learning-quirky-stuff/releases/tag/v4.6.0) 下载插件包。可在 [npm](https://www.npmjs.com/package/dsh-learning-quirky-stuff/v/4.6.0) 核对版本。
+桌面版也可在「插件」页面添加同名 npm 包。安装后启用学习画板，打开主面板。如需从本地文件安装，请从 [4.7.0 发布页](https://github.com/EndWithHyphen/dsh-learning-quirky-stuff/releases/tag/v4.7.0) 下载插件包。可在 [npm](https://www.npmjs.com/package/dsh-learning-quirky-stuff/v/4.7.0) 核对版本。
 
 ## 从旧本机版本迁移
 
@@ -26,7 +26,7 @@ DSH CLI 示例（仅用于命令行 profile；桌面版请在插件页面移除�
 
 ```sh
 dsh plugin --profile studyboard remove @local/dsh-studyboard
-dsh plugin --profile studyboard add ./dsh-learning-quirky-stuff-4.6.0.tgz
+dsh plugin --profile studyboard add ./dsh-learning-quirky-stuff-4.7.0.tgz
 ```
 
 数据目录不在 npm 包或扩展目录内。卸载和升级只更换程序，不主动删除笔记。需要回滚时关闭 DSH，恢复之前保留的程序包和数据目录副本。不要将新版本产生的数据直接覆盖到无法识别它的旧版本上。

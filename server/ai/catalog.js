@@ -1,5 +1,6 @@
 import { findCodex } from '../../codex-provider.js';
 import { codexModels } from '../../codex-models.js';
+import { modelForRoute } from '../../shared/model-route.js';
 
 export async function availableModels(llm, { refresh = false } = {}) {
   const result = [];
@@ -45,14 +46,7 @@ export async function availableModels(llm, { refresh = false } = {}) {
 
 export async function resolveModel(llm, route = {}) {
   const models = await availableModels(llm);
-  const model = route.provider
-    ? models.find(
-        (model) =>
-          model.provider === route.provider &&
-          (model.id === route.model || (route.model === 'default' && model.configured)),
-      )
-    : models.find((model) => model.configured && !model.unavailable) ||
-      models.find((model) => !model.unavailable);
+  const model = modelForRoute(models, route);
   if (!model) throw new Error('没有可用模型，请先配置 DSH 模型或登录本机 Codex');
   if (model.unavailable) throw new Error(model.unavailable);
   return model;

@@ -3,6 +3,40 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createPreviewPanel } from '../chrome-extension/preview-panel.js';
 
+test('刷新模板列表保留已选控件、键盘焦点与仍然有效的选项', (t) => {
+  const dom = new JSDOM('<button></button><main></main><select></select>');
+  const oldDocument = globalThis.document;
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    globalThis.document = oldDocument;
+    dom.window.close();
+  });
+  const select = document.querySelector('select'),
+    panel = createPreviewPanel(document.querySelector('main'), document.querySelector('button'), select);
+  const templates = [
+    { id: 'default', name: '默认模板' },
+    { id: 'recall', name: '速记复习' },
+  ];
+  panel.setTemplates(templates);
+  assert.equal(select.title, '默认模板');
+  select.value = 'recall';
+  select.dispatchEvent(new dom.window.Event('change'));
+  assert.equal(select.title, '速记复习');
+  select.focus();
+  const option = select.selectedOptions[0];
+  panel.setTemplates(templates.map((item) => ({ ...item })));
+  assert.equal(select.selectedOptions[0], option);
+  assert.equal(document.activeElement, select);
+  panel.setTemplates([templates[0], { id: 'recall', name: '只在客户端重命名的复习模板' }]);
+  assert.equal(select.title, '只在客户端重命名的复习模板');
+  panel.setTemplates([templates[0]]);
+  assert.equal(select.selectedOptions[0].disabled, true);
+  select.value = 'default';
+  panel.setTemplates([templates[0]]);
+  assert.equal(select.options.length, 1);
+  panel.dispose();
+});
+
 test('切换绑定会丢弃旧网页的读取结果，空正文提示手动导入且不启动模型', async (t) => {
   const dom = new JSDOM('<button id="study"></button><main></main>');
   const oldDocument = globalThis.document,

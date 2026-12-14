@@ -1,7 +1,7 @@
 import { request, saveSelection } from './bridge.js';
 import { draftPurge } from './drafts.js';
 import { createPreviewPanel } from './preview-panel.js';
-import { tabNoteKey, openTabPanel } from './tab-notes.js';
+import { tabNoteKey, openTabPanel, quoteLocationKey, seenQuoteKey } from './tab-notes.js';
 const panelURL = new URL(window.location.href),
   isBottom = panelURL.searchParams.get('surface') === 'bottom',
   dockSession = panelURL.searchParams.get('session');
@@ -36,7 +36,11 @@ let canvasFocused = false,
   focusToken = 0,
   focusNoticeTimer = null;
 const pointerIds = new Set();
+let pendingQuote = null,
+  quoteRetry = null,
+  quoteSequence = 0;
 let canvasInstance = null,
+  hiddenCanvasView = null,
   canvasTask = Promise.resolve(),
   canvasScript = null,
   mode = 'canvas',
@@ -56,15 +60,13 @@ async function refreshFeatures() {
       enabled = result.value.features.preview;
     if (sequence !== featureRefresh) return;
     $('#tab-preview').hidden = !enabled;
-    $('#study-current-page').hidden = !enabled;
-    $('#study-template-field').hidden = !enabled;
+    $('#study-actions').hidden = !enabled;
     if (enabled) previewPanel.setTemplates(result.value.summaryTemplateOptions);
     if (!enabled && mode === 'preview') await setMode('canvas');
   } catch {
     if (sequence !== featureRefresh) return;
     $('#tab-preview').hidden = true;
-    $('#study-current-page').hidden = true;
-    $('#study-template-field').hidden = true;
+    $('#study-actions').hidden = true;
   }
 }
 window.addEventListener('focus', refreshFeatures);
@@ -89,6 +91,13 @@ function ensureCanvas(c = current) {
     .then(async () => {
       if (c !== current || !c?.id) return null;
       if (canvasInstance?.id === c.id) {
+        if (mode === 'canvas' && hiddenCanvasView?.id === c.id) {
+          const view = hiddenCanvasView.view;
+          hiddenCanvasView = null;
+          await afterPaint();
+          if (c !== current || mode !== 'canvas' || canvasInstance?.id !== c.id) return null;
+          canvasInstance.resizeViewport(view);
+        }
         canvasInstance.refresh();
         return canvasInstance;
       }
@@ -102,6 +111,7 @@ function ensureCanvas(c = current) {
         await loadCanvasScript();
         if (c !== current) return null;
         const instance = await window.StudyboardCanvas.mount($('#canvas-root'), c, {
+          actionsRoot: $('#canvas-actions'),
           onCapture: (mode) => {
             if (c === current) return screenshot(mode);
           },
@@ -142,18 +152,26 @@ function ensureCanvas(c = current) {
   canvasTask = task;
   return task;
 }
-async function setMode(value) {
+async function setMode(value, remember = true) {
   if (value !== 'canvas' && canvasFocused) await setCanvasFocus(false);
+  if (mode === 'canvas' && value !== 'canvas' && canvasInstance) {
+    const view = canvasInstance.viewport?.();
+    if (view) hiddenCanvasView = { id: canvasInstance.id, view };
+  }
   mode = value;
+  $('#canvas-actions').hidden = mode !== 'canvas';
   $('#canvas-section').hidden = mode !== 'canvas';
   $('#notes-section').hidden = mode !== 'notes';
   $('#preview-section').hidden = mode !== 'preview';
   $('#tab-canvas').setAttribute('aria-selected', String(mode === 'canvas'));
   $('#tab-notes').setAttribute('aria-selected', String(mode === 'notes'));
   $('#tab-preview').setAttribute('aria-selected', String(mode === 'preview'));
-  await chrome.storage.local.set({ studyboardMode: mode });
-  if (mode === 'canvas' && current?.id) await ensureCanvas();
-  else if (mode === 'notes') editor.focus({ preventScroll: true });
+  if (remember) await chrome.storage.local.set({ studyboardMode: mode });
+  if (mode === 'canvas' && current?.id) {
+    const c = current;
+    await ensureCanvas(c);
+    await focusPendingQuote(c);
+  } else if (mode === 'notes') editor.focus({ preventScroll: true });
   else if (mode === 'preview') {
     await previewPanel.setContext(current);
     await previewPanel.refreshModels();
@@ -333,8 +351,11 @@ async function handlePurged(ids) {
   $('#pending-image').replaceChildren();
   $('#pending-image').hidden = true;
   $('#title').textContent = '';
-  $('#source').textContent = '';
+  $('#source-host').textContent = '';
   $('#source').removeAttribute('href');
+  $('#source').removeAttribute('title');
+  $('#title').removeAttribute('title');
+  clearPendingQuote();
   $('#gallery').replaceChildren();
   $('#deleted-gallery').replaceChildren();
   $('#workspace').hidden = true;
@@ -348,9 +369,10 @@ async function handlePurged(ids) {
   if (stored?.noteId === c.id) await chrome.storage.local.remove(draftKey(c));
   chrome.runtime.sendMessage({ action: 'sync-purged' }).catch(() => {});
 }
-function status(message, saving = false) {
+function status(message, saving = false, tone = '') {
   $('#status').textContent = message;
   $('#status').classList.toggle('saving', saving);
+  $('#status').dataset.tone = tone;
   if (canvasFocused) {
     $('#focus-notice').textContent = message;
     $('#focus-notice').hidden = false;
@@ -416,7 +438,14 @@ function showContext(c) {
   $('#empty').hidden = true;
   $('#workspace').hidden = false;
   $('#title').textContent = c.title || '网页笔记';
-  $('#source').textContent = c.url;
+  $('#title').title = $('#title').textContent;
+  let host;
+  try {
+    host = new URL(c.url).hostname;
+  } catch {}
+  $('#source-host').textContent = host || c.url;
+  $('#source').title = c.url;
+  $('#source').setAttribute('aria-label', '打开来源网页 · ' + (host || c.url));
   $('#source').href = c.url;
   $('#conflict').hidden = !c.conflict;
   refreshButtons();
@@ -613,6 +642,8 @@ async function loadContext(ctx) {
       conflict: null,
     };
   current = c;
+  hiddenCanvasView = null;
+  clearPendingQuote();
   editor.disabled = true;
   editor.value = '';
   showContext(c);
@@ -685,6 +716,7 @@ async function loadContext(ctx) {
         : '草稿先保存在 Chrome，等待 DSH 连接',
     );
   if (c.id && mode === 'canvas') ensureCanvas(c).catch((e) => error(e.message));
+  if (c.id) resumeCapturedQuote(c).catch((e) => error(e.message));
   if (c.id) {
     const all = await chrome.storage.local.get(null);
     for (const [key, item] of Object.entries(all)) {
@@ -699,7 +731,7 @@ async function sync(c = current) {
   if (!c || !c.dirty || c.saving || c.conflict || purgedIds.has(c.id)) return;
   await persist(c);
   if (!c.id) {
-    if (c === current) status('草稿已保存在 Chrome，打开 DSH 后自动同步');
+    if (c === current) status('草稿已保存在 Chrome，打开 DSH 后自动同步', false, 'waiting');
     return;
   }
   c.saving = true;
@@ -737,7 +769,7 @@ async function sync(c = current) {
     if (e.code === 'NOTE_CONFLICT') c.conflict = e.latest;
     if (c === current) {
       error(e.message);
-      status('草稿已保存在 Chrome');
+      status('草稿已保存在 Chrome', false, 'waiting');
       $('#conflict').hidden = !c.conflict;
     }
   } finally {
@@ -786,7 +818,8 @@ async function reloadCurrent() {
     editor.value = c.text;
     counter();
   }
-  status('已连接，内容已同步');
+  status('已同步');
+  await resumeCapturedQuote(c);
 }
 $('#use-remote').addEventListener('click', async () => {
   if (!current?.conflict) return;
@@ -938,7 +971,7 @@ async function screenshot(mode) {
     await uploadImage(c, { ...r, caption: mode === 'region' ? '区域截图' : '可见页截图' });
   } catch (e) {
     error(e.message);
-    status('截图未保存');
+    status('截图未保存', false, 'error');
   } finally {
     captureOperation = null;
     $('#cancel-capture').hidden = true;
@@ -958,7 +991,12 @@ $('#focus-cancel-capture').addEventListener('click', cancelCapture);
 const shotKeys = /Mac|iPhone|iPad/.test(navigator.platform || '')
   ? { region: '⌥⇧S', full: '⌥⇧V' }
   : { region: 'Alt⇧S', full: 'Alt⇧V' };
-for (const el of document.querySelectorAll('[data-shot-key]')) el.textContent = shotKeys[el.dataset.shotKey];
+for (const [kind, label] of [
+  ['region', '区域截图'],
+  ['full', '可见页截图'],
+])
+  for (const prefix of ['#capture-', '#focus-capture-'])
+    $(prefix + kind).title = label + '（' + shotKeys[kind] + '）';
 editor.addEventListener('paste', async (event) => {
   const file = [...(event.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
   if (!file) return;
@@ -1012,14 +1050,23 @@ chrome.runtime.onMessage?.addListener((message, sender, reply) => {
       c.id === item?.reuseId &&
       c.url === item.url &&
       c.tabId === item.tabId &&
-      canvasInstance?.id === c.id
+      (!canvasInstance || canvasInstance.id === c.id)
     ) {
-      withCanvas(c, () => saveSelection(item)).then(
-        (value) => {
+      let receipt;
+      withCanvas(c, async () => {
+        receipt = await saveSelection(item);
+        return receipt;
+      }).then(
+        () => {
           if (c === current) status(item.kind === 'excerpt' ? '已摘录到画布' : '已将选中文字记为金句');
-          reply({ handled: true, ok: true, value });
+          reply({ handled: true, ok: true, value: receipt });
         },
-        (e) => reply({ handled: true, ok: false, error: e.message, code: e.code }),
+        (e) => {
+          if (receipt) {
+            if (c === current) error(e.message);
+            reply({ handled: true, ok: true, value: receipt });
+          } else reply({ handled: true, ok: false, error: e.message, code: e.code });
+        },
       );
       return true;
     }
@@ -1041,7 +1088,7 @@ chrome.runtime.onMessage?.addListener((message, sender, reply) => {
     }
   }
 });
-$('#dock-mode').textContent = isBottom ? '切回侧栏' : '底部打开';
+$('#dock-label').textContent = isBottom ? '切回侧栏' : '底部打开';
 $('#dock-mode').title = isBottom ? '切回 Chrome 侧边笔记栏' : '从网页底部打开笔记';
 $('#close-dock').hidden = !isBottom;
 $('#dock-mode').addEventListener('click', async () => {
@@ -1084,7 +1131,115 @@ $('#close-dock').addEventListener('click', async () => {
   }
 });
 
+const panelMenu = $('#panel-menu');
+document.addEventListener('pointerdown', (event) => {
+  if (panelMenu.open && !panelMenu.contains(event.target)) panelMenu.open = false;
+});
+panelMenu.addEventListener('click', (event) => {
+  if (event.target.closest('.panel-menu-items')) panelMenu.open = false;
+});
+panelMenu.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    panelMenu.open = false;
+    panelMenu.querySelector('summary').focus();
+  }
+});
+
+function clearPendingQuote() {
+  clearTimeout(quoteRetry);
+  pendingQuote = null;
+  ++quoteSequence;
+}
+async function presentCapturedQuote(c, target) {
+  if (
+    !target ||
+    c !== current ||
+    !c?.id ||
+    target.noteId !== c.id ||
+    target.url !== c.url ||
+    target.tabId !== c.tabId
+  )
+    return;
+  clearPendingQuote();
+  pendingQuote = target;
+  if (c.loading) return;
+  if (mode !== 'canvas') await setMode('canvas', false);
+  else {
+    await ensureCanvas(c);
+    await focusPendingQuote(c);
+  }
+}
+async function resumeCapturedQuote(c) {
+  if (!c?.id || c !== current || c.loading) return;
+  if (pendingQuote) return presentCapturedQuote(c, pendingQuote);
+  const seq = quoteSequence,
+    key = quoteLocationKey(c.id),
+    seen = seenQuoteKey(c.id);
+  const records = await chrome.storage.local.get([key, seen]);
+  const target = records[key],
+    ack = records[seen];
+  if (seq !== quoteSequence || !target || ack === target.elementId || (target.token && ack === target.token))
+    return;
+  await presentCapturedQuote(c, target);
+}
+function focusPendingQuote(c) {
+  const target = pendingQuote;
+  if (!target || c !== current || mode !== 'canvas') return;
+  const task = imageTail
+    .catch(() => {})
+    .then(async () => {
+      const canvas = canvasInstance;
+      const matches = () =>
+        current === c &&
+        pendingQuote === target &&
+        canvas?.id === c.id &&
+        canvas === canvasInstance &&
+        mode === 'canvas';
+      if (!matches()) return;
+      const retryAfterLayout = () => {
+        clearTimeout(quoteRetry);
+        quoteRetry = setTimeout(() => {
+          if (matches()) focusPendingQuote(c)?.catch((e) => error(e.message));
+        }, 200);
+      };
+      if (pointerIds.size || canvas.isInteracting()) {
+        retryAfterLayout();
+        return;
+      }
+      if (canvas.revision < target.revision) {
+        canvas.setBusy(true);
+        try {
+          await canvas.flush();
+          await canvas.reload();
+        } finally {
+          canvas.setBusy(false);
+        }
+      }
+      if (!matches()) return;
+      if (canvas.revision < target.revision) {
+        retryAfterLayout();
+        return;
+      }
+      const located = canvas.locateQuote(target.elementId);
+      if (located === null) {
+        retryAfterLayout();
+        return;
+      }
+      if (located) {
+        $('.workspace-body').scrollTop = 0;
+        status('金句已同步');
+      }
+      clearPendingQuote();
+      await chrome.storage.local.set({ [seenQuoteKey(c.id)]: target.elementId });
+    });
+  imageTail = task;
+  return task;
+}
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && current?.id && changes[quoteLocationKey(current.id)]?.newValue)
+    presentCapturedQuote(current, changes[quoteLocationKey(current.id)].newValue).catch((e) =>
+      error(e.message),
+    );
   if (area === 'local' && changes.purgedNotes?.newValue)
     handlePurged(changes.purgedNotes.newValue).catch(() => {});
   if (area === 'session' && boundTabId != null && changes[tabNoteKey(boundTabId)]?.newValue)

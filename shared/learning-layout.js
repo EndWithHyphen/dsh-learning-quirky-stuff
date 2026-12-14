@@ -358,13 +358,14 @@ export function learningCardSkeleton(layout, origin, data, groupId, old = []) {
   return layout.items.map(({ role, field, ...shape }) => {
     const previous = roles.get(role);
     const background = role === 'background';
+    const webSource = data.webSource || previous?.customData?.studyboard?.webSource;
     return {
       ...shape,
       id: background ? ownerId : previous?.id || crypto.randomUUID(),
       x: origin.x + shape.x,
       y: origin.y + shape.y,
       groupIds: [groupId],
-      ...(background && data.kind === 'quote' ? { link: data.sourceUrl || previous?.link || null } : {}),
+      ...(background && data.kind === 'quote' ? { link: data.link || previous?.link || null } : {}),
       customData: {
         studyboard: {
           widgetId: ownerId,
@@ -379,6 +380,7 @@ export function learningCardSkeleton(layout, origin, data, groupId, old = []) {
                 groupId,
                 scale: data.scale,
                 layoutWidth: layout.width,
+                ...(webSource ? { webSource } : {}),
               }
             : {}),
         },

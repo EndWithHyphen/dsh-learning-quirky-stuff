@@ -1,6 +1,7 @@
 // Chrome injects this function into the isolated world of the requested document.
 export function pageSelection(action, expectedUrl, shortcuts = {}) {
   if (location.href !== expectedUrl) return null;
+  const docked = () => Boolean(window.__studyboardBottomFrame?.isConnected);
   const focusedElement = (doc) => {
     let focused = doc.activeElement;
     while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
@@ -27,12 +28,14 @@ export function pageSelection(action, expectedUrl, shortcuts = {}) {
       doc = focused.contentDocument;
       focused = focusedElement(doc);
     }
-    return { ...selection(doc), url: location.href, sourceUrl: doc.URL };
+    return { ...selection(doc), url: location.href, sourceUrl: doc.URL, docked: docked() };
   }
-  if (action === 'read') return { ...selection(), url: location.href };
+  if (action === 'read')
+    return { ...selection(), url: location.href, ...(window === window.top ? { docked: docked() } : {}) };
   if (action !== 'enable' || !document.body) return null;
   const previous = globalThis.__studyboardSelectionTool;
-  if (previous?.url === expectedUrl && previous.version === 2) return;
+  const version = 4;
+  if (previous?.url === expectedUrl && previous.version === version) return;
   previous?.dispose();
   const host = document.createElement('span');
   host.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483647!important;';
@@ -132,6 +135,7 @@ export function pageSelection(action, expectedUrl, shortcuts = {}) {
         kind,
         text,
         url: expectedUrl,
+        docked: docked(),
       });
       if (shown !== text) return;
       if (!result?.ok) throw new Error(result?.error || '摘录未保存，请重试');
@@ -154,7 +158,7 @@ export function pageSelection(action, expectedUrl, shortcuts = {}) {
   window.addEventListener('scroll', schedule, true);
   window.addEventListener('resize', schedule);
   globalThis.__studyboardSelectionTool = {
-    version: 2,
+    version,
     url: expectedUrl,
     dispose() {
       clearTimeout(timer);
@@ -179,7 +183,8 @@ export function selectionNotice(expectedUrl, message) {
   status.setAttribute('role', 'status');
   status.style.cssText =
     'display:block;max-width:290px;background:#243b2c;color:white;padding:8px 14px;border-radius:8px;font:14px/1.5 system-ui;';
-  host.attachShadow({ mode: 'open' }).append(status);
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.append(status);
   document.body.append(host);
   status.textContent = message;
   globalThis.__studyboardClipNotice = host;

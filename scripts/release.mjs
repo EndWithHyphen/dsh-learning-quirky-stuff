@@ -27,7 +27,13 @@ for (const f of packed.files) {
 const temp = await mkdtemp(join(tmpdir(), 'studyboard-release-')),
   extension = join(temp, 'chrome');
 await mkdir(extension);
-const skip = new Set(['connection.json', 'connection.json.bak', '.npmignore', 'reader-entry.js']);
+const skip = new Set([
+  'connection.json',
+  'connection.json.bak',
+  '.npmignore',
+  'reader-entry.js',
+  'template-editor.js',
+]);
 for (const file of await readdir('chrome-extension'))
   if (!skip.has(file) && !file.endsWith('.log'))
     await cp(join('chrome-extension', file), join(extension, file), { recursive: true });
@@ -63,7 +69,7 @@ await writeFile(
     name +
     ' ' +
     version +
-    '\n\nMIT · Qiangsheng Liu\n\nDSH 0.2.2-rc.1; macOS 13+ OCR/PDF binaries for arm64 and x64.\n\nInstall the .tgz as a DSH bundle. Extract the Chrome ZIP and load it through Chrome extensions; confirm the first browser connection in DSH.\n\nExisting notes keep using storages/studyboard-v1. See the package installation and privacy documents before deployment.\n',
+    '\n\nMIT · Qiangsheng Liu\n\nDSH >=0.2.2-rc.1 <0.4.0-0; macOS 13+ OCR/PDF binaries for arm64 and x64.\n\nInstall the .tgz as a DSH bundle. Extract the Chrome ZIP and load it through Chrome extensions; confirm the first browser connection in DSH.\n\nExisting notes keep using storages/studyboard-v1. See the package installation and privacy documents before deployment.\n',
 );
 console.log(
   JSON.stringify({ directory: out, artifacts, packedBytes: packed.size, unpackedBytes: packed.unpackedSize }),

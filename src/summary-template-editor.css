@@ -1,0 +1,220 @@
+.sb-template-dialog {
+  color: var(--sb-ink, var(--ink, #24382c));
+  background: var(--sb-bg, var(--panel, white));
+  border: 1px solid var(--sb-line, var(--line, #dce3dd));
+  border-radius: 12px;
+  padding: 20px;
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(90vh, calc(100vh - 24px));
+  overflow: auto;
+  box-sizing: border-box;
+  font:
+    13px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    system-ui,
+    sans-serif;
+}
+.sb-template-dialog::backdrop {
+  background: #16221a66;
+}
+.sb-template-dialog header,
+.sb-template-dialog footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sb-template-dialog header {
+  justify-content: space-between;
+}
+.sb-template-dialog label {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+}
+.sb-template-dialog input,
+.sb-template-dialog textarea {
+  box-sizing: border-box;
+  width: 100%;
+}
+.sb-template-dialog textarea {
+  min-height: 140px;
+  resize: vertical;
+}
+
+.sb-template-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.sb-template-dialog :is(input, textarea, select) {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--sb-line, var(--line, #ccd6ce));
+  background: var(--sb-bg, var(--panel, white));
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.sb-template-dialog .sb-template-review {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--sb-line, var(--line, #dce3dd));
+  border-radius: 8px;
+  min-width: 0;
+}
+.sb-template-dialog .sb-template-review legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.sb-template-dialog .sb-template-review label {
+  margin: 6px 0;
+}
+.sb-template-dialog .sb-template-review textarea {
+  min-height: 54px;
+}
+.sb-template-dialog .sb-review-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.sb-template-dialog .sb-review-types label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sb-template-dialog .sb-review-types input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent, #35694f);
+}
+.sb-template-dialog .sb-muted {
+  font-size: 12px;
+  color: var(--sb-muted, var(--muted, #596761));
+}
+.sb-template-dialog [role='alert'] {
+  color: var(--error, #a13c31);
+}
+.sb-template-dialog footer {
+  justify-content: flex-end;
+  border: 0;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.sb-template-dialog .sb-primary {
+  background: var(--sb-accent, var(--accent, #285e49));
+  color: var(--on-accent, white);
+  border-color: transparent;
+}
+.sb-template-manage-selection {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 12px 0;
+}
+.sb-template-dialog .sb-template-manage-selection label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.sb-template-manage-selection select {
+  width: 100%;
+  min-width: 0;
+}
+.sb-template-dialog .sb-template-sample textarea {
+  min-height: 72px;
+}
+.sb-template-dialog-edit {
+  width: min(600px, calc(100vw - 24px));
+}
+.sb-template-requirements {
+  margin: 12px 0;
+}
+.sb-template-requirements-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.sb-template-dialog .sb-template-requirements-head label {
+  margin: 0;
+}
+.sb-template-requirements-head > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px;
+}
+.sb-template-dialog .sb-template-requirements-head button {
+  font-size: 12px;
+  min-height: 26px;
+  padding: 2px 8px;
+}
+.sb-template-dialog .sb-template-requirements textarea {
+  min-height: 64px;
+}
+.sb-template-dialog .sb-draft-prompt {
+  min-height: 96px;
+}
+.sb-template-used-prompt {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.sb-template-used-prompt summary {
+  cursor: pointer;
+}
+.sb-template-used-prompt p {
+  white-space: pre-wrap;
+  max-height: 12em;
+  overflow: auto;
+}
+.sb-template-sample select {
+  max-width: 100%;
+  width: 100%;
+}
+.sb-template-dialog:has(.sb-template-result) {
+  width: min(700px, calc(100vw - 24px));
+}
+.sb-template-result {
+  border-top: 1px solid var(--sb-line, #dce3dd);
+  padding: 14px 0 4px;
+  overflow-wrap: anywhere;
+}
+.sb-template-result :is(p, blockquote, li) {
+  white-space: pre-wrap;
+}
+.sb-template-result h4 {
+  font-size: 14px;
+  margin: 16px 0 4px;
+}
+.sb-template-result p {
+  margin: 5px 0 9px;
+}
+.sb-template-result figure {
+  margin: 12px 0;
+}
+.sb-template-result figure img {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+.sb-template-result summary {
+  cursor: pointer;
+}
+.sb-trial-quotes,
+.sb-trial-question small {
+  color: var(--sb-muted, #596761);
+}
+.sb-trial-question {
+  margin: 12px 0;
+}
+.sb-template-dialog-edit footer {
+  position: sticky;
+  bottom: -20px;
+  padding: 10px 0;
+  background: var(--sb-bg, white);
+  border-top: 1px solid var(--sb-line, #dce3dd);
+}

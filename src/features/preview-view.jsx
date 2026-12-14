@@ -40,6 +40,12 @@ export default function PreviewView({ context = {} }) {
     if (id) {
       const data = await learning.api('execute', { action: 'materials.get', id });
       const isLatest = !reportId || data.report?.id === reportId || data.studyReport?.id === reportId;
+      if (!isLatest && data.studyVersions?.some((version) => version.id === reportId)) {
+        const historical = await learning.api('execute', { action: 'materials.get', id, studyId: reportId });
+        if (version === requestVersion.current)
+          setDetail({ ...historical, report: null, sourceVersion: true });
+        return;
+      }
       const report = isLatest ? null : await learning.api('execute', { action: 'reports.get', id: reportId });
       if (version === requestVersion.current) {
         if (report?.key === id)
@@ -137,6 +143,14 @@ export default function PreviewView({ context = {} }) {
   const material = detail?.material,
     report = detail?.report,
     value = report?.value;
+  const trialSource =
+    mode === 'text' && text.trim()
+      ? { label: '已粘贴的正文或字幕', input: { text } }
+      : mode === 'url' && url.trim()
+        ? { label: '当前网址 · ' + url.trim(), input: { url: url.trim() } }
+        : material
+          ? { label: '当前材料 · ' + material.title, input: { materialId: material.id } }
+          : null;
   return (
     <section className="sb-module-page">
       <header className="sb-module-header">
@@ -145,7 +159,23 @@ export default function PreviewView({ context = {} }) {
       </header>
       <ErrorNotice error={error} />
       <ModelPicker feature="preview" />
-      <SummaryTemplatePicker value={templateId} onChange={setTemplateId} surface="web" disabled={task.busy} />
+      <SummaryTemplatePicker
+        value={templateId}
+        onChange={setTemplateId}
+        surface="web"
+        modelRoute={learning.settings?.models?.preview}
+        disabled={task.busy}
+        currentSource={trialSource?.label}
+        startPreview={(draft, sample) =>
+          learning.api('execute', {
+            action: 'summaryTemplates.preview',
+            surface: 'web',
+            draft,
+            route: learning.settings?.models?.preview,
+            ...(sample === undefined ? trialSource.input : { text: sample }),
+          })
+        }
+      />
       <div className="sb-module-tabs">
         <button aria-pressed={mode === 'url'} onClick={() => setMode('url')}>
           读取网址
@@ -304,11 +334,12 @@ export default function PreviewView({ context = {} }) {
             <PageStudyReport
               key={detail.studyReport.id}
               report={detail.studyReport}
-              enroll={() =>
+              enroll={(questionIndex) =>
                 learning.api('execute', {
                   action: 'materials.enrollStudy',
                   id: material.id,
                   reportId: detail.studyReport.id,
+                  ...(questionIndex === undefined ? {} : { questionIndex }),
                 })
               }
             />

@@ -1,8 +1,11 @@
 import {
+  DEFAULT_REVIEW_LEAD,
+  DEFAULT_REVIEW_COUNT,
   SUMMARY_EDITOR_INSTRUCTIONS,
   SUMMARY_ORGANIZATION_INSTRUCTIONS,
   SUMMARY_OUTPUT_INSTRUCTIONS,
 } from './server/summary/prompts.js';
+import { reviewDirections } from './shared/template-review.js';
 
 export const SUMMARY_PROMPT_VERSION = 'topic-2026-11-14-v7';
 const canvasStrategy = [SUMMARY_EDITOR_INSTRUCTIONS, SUMMARY_ORGANIZATION_INSTRUCTIONS].join('\n\n');
@@ -12,7 +15,15 @@ export function summaryStrategy(template, surface) {
   return template?.prompt || (surface === 'web' ? webStrategy : canvasStrategy);
 }
 export function canvasSummaryInstructions(template) {
-  return [summaryDirections(template, 'canvas'), SUMMARY_OUTPUT_INSTRUCTIONS].join('\n\n');
+  const directions = summaryDirections(template, 'canvas');
+  if (!template?.review) return [directions, SUMMARY_OUTPUT_INSTRUCTIONS].join('\n\n');
+  return [
+    directions.replace('\n\n' + DEFAULT_REVIEW_LEAD, ''),
+    SUMMARY_OUTPUT_INSTRUCTIONS.replace(
+      DEFAULT_REVIEW_COUNT,
+      () => reviewDirections(template.review, 'questions', 8) + '\n',
+    ),
+  ].join('\n\n');
 }
 export function summaryDirections(template, surface) {
   const strategy = summaryStrategy(template, surface);

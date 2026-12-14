@@ -7,7 +7,7 @@ import { readFile, copyFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { atomicWrite } from './core.js';
 import { captureWebSelection } from './server/web-selection.js';
-import { summaryTemplates } from './shared/summary-templates.js';
+import { summaryTemplates, templateMetadata } from './shared/summary-templates.js';
 export class CaptureServer {
   constructor(store, options = {}) {
     this.store = store;
@@ -293,6 +293,12 @@ export class CaptureServer {
           result.value = {
             ...settings,
             summaryTemplateOptions: summaryTemplates(custom).map(({ id, name }) => ({ id, name })),
+          };
+        } else if (r.action === 'materials.get' && result.value.studyReport?.template) {
+          const { studyReport } = result.value;
+          result.value = {
+            ...result.value,
+            studyReport: { ...studyReport, template: templateMetadata(studyReport.template) },
           };
         }
       }

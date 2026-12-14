@@ -10,6 +10,8 @@ import { canvasQuotes } from './shared/canvas-quotes.js';
 
 const now = () => new Date().toISOString();
 const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 20);
+const customCardId = (boardId, feature, originId, index) =>
+  hash(`${boardId || 'artifact'}/${feature}/${originId}/${index}`);
 const quotePrompt = (quote) => (quote.source.trim() ? quote.source : '请背诵这段原文');
 export class LearningStore {
   constructor(store) {
@@ -144,6 +146,12 @@ export class LearningStore {
       return { added, total: questions.length, suspended };
     });
   }
+  questionStates(boardId, feature, originId, questions) {
+    return questions.map((_, index) => {
+      const card = this.data.cards[customCardId(boardId, feature, originId, index)];
+      return card ? (card.suspended ? 'suspended' : 'enrolled') : null;
+    });
+  }
   async enrollCustom(r) {
     return this.store.serial(async () => {
       const board = r.boardId
@@ -151,9 +159,7 @@ export class LearningStore {
         : { id: null, title: r.originTitle || '专题复习' };
       if (board.deletedAt) throw new Error('请先恢复笔记');
       if (r.summaryId) await this.source(r.boardId, r.summaryId);
-      const id = hash(
-        (r.boardId || 'artifact') + '/' + (r.originFeature || 'feedback') + '/' + r.originId + '/' + r.index,
-      );
+      const id = customCardId(r.boardId, r.originFeature || 'feedback', r.originId, r.index);
       if (this.data.cards[id]) return { added: 0, card: this.data.cards[id] };
       const next = structuredClone(this.data),
         date = new Date();

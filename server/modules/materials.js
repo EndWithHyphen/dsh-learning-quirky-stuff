@@ -68,7 +68,17 @@ export class MaterialsModule {
       material,
       studyVersions: pageStudyVersions(material),
       report: material.latestPreviewId ? await this.reports.get(material.latestPreviewId) : null,
-      studyReport,
+      studyReport: studyReport?.value
+        ? {
+            ...studyReport,
+            questionStates: this.learning.questionStates(
+              material.boardId,
+              'preview',
+              studyReport.id,
+              studyReport.value.reviewQuestions,
+            ),
+          }
+        : studyReport,
     };
   }
   async getMaterial(request) {
@@ -110,16 +120,24 @@ export class MaterialsModule {
       report.stale
     )
       throw new Error('这份学习总结的来源已变化或不可用，请重新总结');
+    const questions = report.value.reviewQuestions;
+    const selected = request.questionIndex;
+    if (
+      selected !== undefined &&
+      (!Number.isInteger(selected) || selected < 0 || selected >= questions.length)
+    )
+      throw new Error('这道自测题不存在');
     let added = 0,
       suspended = 0;
-    for (const [index, question] of report.value.reviewQuestions.entries()) {
+    for (const [index, question] of questions.entries()) {
+      if (selected !== undefined && index !== selected) continue;
       const result = await this.learning.enrollCustom({
         boardId: material.boardId,
         originFeature: 'preview',
         originId: report.id,
         originTitle: material.title,
         index,
-        question: { ...question, kind: 'recall' },
+        question: { ...question, kind: question.kind || 'recall' },
         sourceRefs: question.evidence.map((s) => ({
           materialId: material.id,
           boardId: material.boardId,
@@ -129,7 +147,12 @@ export class MaterialsModule {
       added += result.added;
       if (result.card.suspended) suspended++;
     }
-    return { added, total: report.value.reviewQuestions.length, suspended };
+    return {
+      added,
+      total: selected === undefined ? questions.length : 1,
+      suspended,
+      questionStates: this.learning.questionStates(material.boardId, 'preview', report.id, questions),
+    };
   }
   async delete(request) {
     return this.materials.update(request.id, (material) => ({

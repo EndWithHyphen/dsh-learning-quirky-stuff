@@ -161,7 +161,9 @@ test('网页划词按原文进入绑定画布和间隔复习，重试不会复�
   const saved = await initial.json();
   const board = await store.read(saved.id);
   assert.equal(board.source.url, url);
-  assert.equal(board.scene.elements.find((e) => e.id === saved.quoteId).link, sourceUrl);
+  const owner = board.scene.elements.find((e) => e.id === saved.quoteId);
+  assert.equal(owner.link, null);
+  assert.equal(owner.customData.studyboard.webSource.url, sourceUrl);
   assert.deepEqual(canvasQuotes(board.scene.elements), [
     { id: saved.quoteId, text: request.text, source: request.title },
   ]);
@@ -220,7 +222,8 @@ test('网页划词按原文进入绑定画布和间隔复习，重试不会复�
   const plain = (await store.read(board.id)).scene.elements.find((e) => e.id === excerpt.elementId);
   assert.equal(plain.type, 'text');
   assert.equal(plain.originalText, request.text);
-  assert.equal(plain.link, sourceUrl);
+  assert.equal(plain.link, null);
+  assert.equal(plain.customData.studyboard.webSource.url, sourceUrl);
   assert.equal(plain.customData.studyboard.webSource.title, request.title);
   assert.equal((await (await post(ordinary, headers, '/capture/excerpt')).json()).revision, excerpt.revision);
   assert.equal((await post(ordinary)).status, 400);

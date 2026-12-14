@@ -12,6 +12,7 @@ import {
   reconcileWebImages,
 } from './web-notes.js';
 import { activeSummaries } from './summary-selection.js';
+import { migrateWebCaptureLinks } from './shared/canvas-quotes.js';
 const clone = (value) => structuredClone(value);
 const now = () => new Date().toISOString();
 export const text = (v, fallback = '', max = 200) =>
@@ -108,6 +109,7 @@ export class LibraryStore {
     }
     const b = JSON.parse(await readFile(this.boardPath(id), 'utf8'));
     if (b.schemaVersion !== 1 || b.id !== id) throw new Error('笔记版本不支持或文件损坏');
+    if (b.source?.url) b.scene = migrateWebCaptureLinks(b.scene);
     return b;
   }
   async all() {

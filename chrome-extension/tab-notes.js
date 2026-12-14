@@ -1,6 +1,8 @@
 const tails = new Map();
 const openedPanelTabs = new Set();
 export const tabNoteKey = (id) => 'reading-tab:' + id;
+export const quoteLocationKey = (noteId) => 'latest-web-quote:' + noteId;
+export const seenQuoteKey = (noteId) => 'seen-web-quote:' + noteId;
 export async function readTabNote(id) {
   return (await chrome.storage.session.get(tabNoteKey(id)))[tabNoteKey(id)] || null;
 }
@@ -36,12 +38,12 @@ export function configureTab(id, enabled = false) {
     enabled: openedPanelTabs.has(id),
   });
 }
-export function openTabPanel(id) {
+export async function openTabPanel(id) {
   // Dispatch these Chrome API calls together, before any storage/network await,
   // so open() still runs in the action/keyboard user gesture.
   const configured = configureTab(id, true);
   const opened = chrome.sidePanel.open({ tabId: id });
-  return Promise.all([configured, opened]).then(() => undefined);
+  await Promise.all([configured, opened]);
 }
 export function forgetTabPanel(id) {
   openedPanelTabs.delete(id);

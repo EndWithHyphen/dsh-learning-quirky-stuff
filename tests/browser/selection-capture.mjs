@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { canvasQuotes } from '../../shared/canvas-quotes.js';
+import { checkPanelLayout, checkDockLayout, waitForLocatedQuote } from './panel-layout.mjs';
 
 async function selectCanvasText(panel, id) {
   await panel.waitForFunction((id) => window.__qaCanvas?.getSceneElements().some((e) => e.id === id), id);
@@ -83,7 +84,8 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
   assert.ok(received.scene.elements.some((e) => e.id === 'draft-during-clip'));
   const plain = received.scene.elements.find((e) => e.originalText === original);
   assert.ok(plain.customData.studyboard.webSource);
-  assert.equal(plain.link, tab.url);
+  assert.equal(plain.link, null);
+  assert.equal(plain.customData.studyboard.webSource.url, tab.url);
   assert(!(await learning.dashboard()).cards.some((c) => c.answer === original));
   await panel.bringToFront();
   await selectCanvasText(panel, plain.id);
@@ -94,7 +96,8 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
   const quote = quotes[0];
   assert.equal(quote.source, await article.title());
   const owner = updated.scene.elements.find((e) => e.id === quote.id);
-  assert.equal(owner.link, tab.url);
+  assert.equal(owner.link, null);
+  assert.equal(owner.customData.studyboard.webSource.url, tab.url);
   assert.deepEqual([owner.x, owner.y], [plain.x, plain.y]);
   const body = updated.scene.elements.find((e) => e.id === plain.id);
   assert.equal(body.customData.studyboard.widgetId, quote.id);
@@ -128,6 +131,54 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
   );
   assert.equal(canvasQuotes(withPart.scene.elements).filter((q) => q.text === part).length, 1);
   assert((await learning.dashboard()).cards.some((c) => c.answer === part));
+  // A new passage can land many screens below the notes being edited.
+  await panel.evaluate(() => {
+    const a = window.__qaCanvas,
+      elements = a.getSceneElements();
+    a.updateScene({
+      elements: [
+        ...elements,
+        {
+          ...elements.find((e) => e.id === 'draft-during-clip'),
+          id: 'far-from-origin',
+          y: 18000,
+          index: null,
+        },
+      ],
+      appState: { selectedElementIds: {}, selectedGroupIds: {}, scrollX: 0, scrollY: 0, zoom: { value: 1 } },
+    });
+  });
+  const longPassage = '先合上资料，尝试解释刚读到的观点。再把自己的说法和原文相互核对。\n'.repeat(55);
+  await article.bringToFront();
+  const selectedLong = await article.evaluate((text) => {
+    const p = document.createElement('p');
+    p.style.whiteSpace = 'pre-wrap';
+    p.textContent = text;
+    document.querySelector('article').append(p);
+    p.scrollIntoView({ block: 'start' });
+    const r = document.createRange();
+    r.selectNodeContents(p);
+    const s = window.getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    return s.toString();
+  }, longPassage);
+  const sent = panel.waitForResponse(
+    (r) => r.url().endsWith('/capture/quote') && r.request().method() === 'POST',
+  );
+  await article.getByRole('button', { name: '金句记录', exact: true }).click();
+  const { quoteId } = await (await sent).json();
+  await waitForLocatedQuote(panel, quoteId);
+  const longQuote = (await store.read(note.id)).scene.elements.find((e) => e.id === quoteId);
+  assert(longQuote.y > 18000);
+  assert.equal(longQuote.customData.studyboard.values.text, selectedLong);
+  assert.equal(await article.getByRole('button', { name: '查看金句' }).count(), 0);
+  await panel.evaluate(() =>
+    window.__qaCanvas.updateScene({
+      appState: { scrollX: 0, scrollY: 0, selectedElementIds: {}, selectedGroupIds: {} },
+    }),
+  );
+  assert.equal(await panel.getByRole('button', { name: '定位金句' }).count(), 0);
   await article.evaluate(() => {
     const field = document.createElement('div');
     field.contentEditable = 'true';
@@ -143,7 +194,13 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
 
   const standalone = await article.context().newPage();
   try {
-    await standalone.goto(tab.url + '#right-click');
+    await standalone.route('https://reading.example.test/**', (r) =>
+      r.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: '<!doctype html><title>把知识记牢的两种练习：主动回忆、间隔复习，以及它们为什么有效</title><article><h1>主动回忆与间隔复习</h1><p>先合上资料，再核对自己的回答。</p></article>',
+      }),
+    );
+    await standalone.goto('https://reading.example.test/notes/active-recall#practice');
     const snapshot = await standalone.locator('article p').evaluate((p) => {
       const selection = window.getSelection(),
         range = document.createRange();
@@ -185,7 +242,7 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
     assert.match(excerptShortcut, /Z$/);
     assert.equal(quoteShortcut, excerptShortcut.replace(/Z$/, 'X'));
     await standalone.bringToFront();
-    const sourceUrl = tab.url + '#embedded-passage';
+    const sourceUrl = standalone.url().split('#')[0] + '#embedded-passage';
     await standalone.evaluate((url) => {
       const frame = document.createElement('iframe');
       frame.src = url;
@@ -195,7 +252,7 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
     const paragraph = standalone.frameLocator('#clip-frame').locator('article p');
     await paragraph.click();
     const innerText = await paragraph.evaluate((p) => {
-      p.textContent = '内嵌阅读材料的选区。';
+      p.textContent = '合上资料，用自己的话说出刚读到的要点。等想不起来时再回看原文，就知道下一次该练什么。';
       const range = document.createRange();
       range.selectNodeContents(p);
       window.getSelection().removeAllRanges();
@@ -221,12 +278,108 @@ export async function checkSelectionCapture({ panel, article, options, tab, stor
     await runCommand('studyboard-clip-selection');
     const beforeQuote = await store.read(fresh[0].id);
     const inner = beforeQuote.scene.elements.find((e) => e.originalText === innerText);
-    assert.equal(inner.link, sourceUrl);
+    assert.equal(inner.link, null);
+    assert.equal(inner.customData.studyboard.webSource.url, sourceUrl);
     assert.equal(canvasQuotes(beforeQuote.scene.elements).length, 0);
-    await runCommand('studyboard-quote-selection');
+    async function captureQuote(sentence) {
+      await standalone.bringToFront();
+      await paragraph.evaluate((p, text) => {
+        p.tabIndex = -1;
+        p.focus({ preventScroll: true });
+        p.textContent = text;
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(range);
+      }, sentence);
+      await runCommand('studyboard-quote-selection');
+      const quote = canvasQuotes((await store.read(fresh[0].id)).scene.elements).findLast(
+        (q) => q.text === sentence,
+      );
+      const feedback = await standalone.getByRole('status').allTextContents();
+      if (!quote) {
+        const badge = await options.evaluate((tabId) => chrome.action.getTitle({ tabId }), standaloneTabId);
+        assert.fail(JSON.stringify({ feedback, badge }));
+      }
+      await options
+        .waitForFunction(
+          async ({ key, id }) => (await chrome.storage.local.get(key))[key]?.elementId === id,
+          { key: 'latest-web-quote:' + fresh[0].id, id: quote.id },
+          { timeout: 5000 },
+        )
+        .catch(async (cause) => {
+          const state = await options.evaluate(
+            async ({ key, tabId }) => ({
+              pending: (await chrome.storage.local.get('pendingSelectionQuotes')).pendingSelectionQuotes
+                ?.length,
+              target: (await chrome.storage.local.get(key))[key]?.elementId,
+              notice: await chrome.action.getTitle({ tabId }),
+            }),
+            { key: 'latest-web-quote:' + fresh[0].id, tabId: standaloneTabId },
+          );
+          throw new Error('Missing capture receipt ' + JSON.stringify({ feedback, state }), { cause });
+        });
+      return quote.id;
+    }
+    const standaloneTabId = await options.evaluate(
+      async (url) => (await chrome.tabs.query({})).find((t) => t.url === url).id,
+      standalone.url(),
+    );
+    assert.equal(
+      await options.evaluate(
+        async (id) => (await chrome.sidePanel.getOptions({ tabId: id })).enabled,
+        standaloneTabId,
+      ),
+      false,
+    );
+    await options.evaluate(() => chrome.storage.local.set({ studyboardMode: 'notes' }));
+    const quotePassage = '一段材料读完，给自己留一个合上笔记也能回答的问题。';
+    const latestId = await captureQuote(quotePassage);
+    const latestBoard = await store.read(fresh[0].id);
     await standalone.getByRole('status').filter({ hasText: '已记为金句' }).waitFor();
+    assert.equal(await standalone.getByRole('button', { name: '查看金句' }).count(), 0);
+    // No extension test page is open for this note. Its actual side panel or bottom drawer must consume the capture.
+    await options.waitForFunction(
+      async ({ noteId, id }) => {
+        const k = 'seen-web-quote:' + noteId;
+        return (await chrome.storage.local.get(k))[k] === id;
+      },
+      { noteId: latestBoard.id, id: latestId },
+      { timeout: 12000 },
+    );
+    const viewer = await article.context().newPage();
+    try {
+      await viewer.goto(new URL('sidepanel.html?tabId=' + standaloneTabId, options.url()).href);
+      await viewer.getByRole('tab', { name: '随手记' }).click();
+      const fromNotes = await captureQuote('先从记得的地方说起，找出需要补上的一环。');
+      await waitForLocatedQuote(viewer, fromNotes);
+      assert.equal(await viewer.getByRole('tab', { name: '手写画布' }).getAttribute('aria-selected'), 'true');
+      await checkPanelLayout(viewer, latestBoard, captureQuote);
+      await checkDockLayout(
+        standalone,
+        options,
+        {
+          id: latestBoard.id,
+          title: latestBoard.title,
+          url: standalone.url(),
+          tabId: standaloneTabId,
+          windowId: tab.windowId,
+          status: 'ready',
+        },
+        captureQuote,
+      );
+    } finally {
+      await viewer.close();
+    }
+    await dsh.reload();
+    await dsh.getByRole('heading', { name: latestBoard.title, exact: true }).click();
+    await dsh.waitForFunction(
+      ({ id, target }) => localStorage.getItem('studyboard-located-quote:' + id) === target,
+      { id: fresh[0].id, target: canvasQuotes((await store.read(fresh[0].id)).scene.elements).at(-1).id },
+    );
     assert.ok(
-      (await learning.dashboard()).cards.some((c) => c.boardId === fresh[0].id && c.answer === innerText),
+      (await learning.dashboard()).cards.some((c) => c.boardId === fresh[0].id && c.answer === quotePassage),
     );
   } finally {
     await standalone.close();

@@ -303,7 +303,8 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
       sendResponse({ ok: false, error: '网页已切换，请重新选中文字' });
       return;
     }
-    recordSelection({ ...sender.tab, url: sender.url }, m.text, sender.url, m.kind).then(sendResponse, (e) =>
+    const tab = { ...sender.tab, url: sender.url };
+    recordSelection(tab, m.text, sender.url, m.kind, m.docked === true).then(sendResponse, (e) =>
       sendResponse({ ok: false, error: e.message }),
     );
     return true;

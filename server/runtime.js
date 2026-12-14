@@ -22,6 +22,7 @@ import { InfographicsModule } from './modules/infographics.js';
 import { weeklyCardAvailable } from './weekly-review.js';
 import { CanvasCommentsModule } from './modules/canvas-comments.js';
 import { PdfModule } from './modules/pdf.js';
+import { TemplatePreviews } from './template-previews.js';
 
 /** Composition root: modules receive shared services and register their own actions. */
 export class LearningRuntime {
@@ -91,9 +92,11 @@ export class LearningRuntime {
     };
     this.pdf = new PdfModule(context);
     context.pdf = this.pdf;
+    this.templatePreviews = new TemplatePreviews(context);
     this.sources.pdf = this.pdf;
     this.modules = [
       this.pdf,
+      this.templatePreviews,
       new TopicsModule(context),
       new ExploreModule(context),
       new SearchModule(context),
@@ -146,6 +149,7 @@ export class LearningRuntime {
   }
   async updateConfig(request) {
     const settings = await this.config.update(request);
+    if (!settings.features.preview) await this.templatePreviews.closeWhere((job) => job.web);
     for (const job of this.tasks.active())
       if (
         (!settings.features[job.feature] || (job.request?.canvasKind === 'pdf' && !settings.features.pdf)) &&
@@ -190,11 +194,13 @@ export class LearningRuntime {
         await this.tasks.cancel(job.id, cancelled('来源总结已删除', 'SOURCE_REMOVED'));
   }
   async noteDeleted(id) {
+    await this.templatePreviews.closeWhere((job) => job.boardId === id);
     for (const job of this.tasks.active())
       if (job.references.noteIds?.includes(id) && ['queued', 'running'].includes(job.status))
         await this.tasks.cancel(job.id, cancelled('来源笔记已移入回收站', 'SOURCE_REMOVED'));
   }
   async beforePurge(ids) {
+    await this.templatePreviews.closeWhere((job) => ids.includes(job.boardId));
     await this.tasks.cancelWhere(
       (record) => record.references.noteIds?.some((id) => ids.includes(id)),
       cancelled('来源笔记已永久删除', 'SOURCE_REMOVED'),
@@ -284,6 +290,6 @@ export class LearningRuntime {
     };
   }
   async dispose() {
-    await this.tasks.dispose();
+    await Promise.all([this.tasks.dispose(), this.templatePreviews.closeWhere(() => true)]);
   }
 }

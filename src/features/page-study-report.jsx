@@ -1,23 +1,29 @@
 import React, { useState } from 'react';
 import { Action, Claim, ErrorNotice, Evidence, ReportStatus } from './shared.jsx';
 import { templateLabel } from '../../shared/summary-templates.js';
+import { QUESTION_KINDS } from '../../shared/template-review.js';
+import {
+  singleReviewLabel,
+  groupReviewLabel,
+  enrollmentNotice,
+} from '../../chrome-extension/study-review.js';
 
 export default function PageStudyReport({ report, enroll }) {
   const [busy, setBusy] = useState(false),
+    [submittedStates, setSubmittedStates] = useState(null),
     [notice, setNotice] = useState(''),
     [error, setError] = useState('');
   const study = report.value;
   if (!study) return <p className="sb-notice">这份网页学习总结的来源已不可用。</p>;
-  async function addToReview() {
+  const questions = study.reviewQuestions;
+  const states = submittedStates ?? report.questionStates ?? [];
+  async function addToReview(index) {
     setBusy(true);
     setError('');
     try {
-      const result = await enroll();
-      setNotice(
-        result.suspended
-          ? `已加入 ${result.total - result.suspended} 道，${result.suspended} 道已停用。`
-          : `${result.total} 道自测题已加入今日复习。`,
-      );
+      const result = await enroll(index);
+      setSubmittedStates(result.questionStates || []);
+      setNotice(enrollmentNotice(result));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -39,19 +45,32 @@ export default function PageStudyReport({ report, enroll }) {
           <p className="sb-page-study-cue">记忆提示 · {point.cue}</p>
         </article>
       ))}
-      <h3>回忆自测</h3>
-      {study.reviewQuestions.map((q, i) => (
-        <details key={i}>
-          <summary>{q.prompt}</summary>
-          <p>{q.answer}</p>
-          <Evidence sources={q.evidence} />
-        </details>
-      ))}
-      <Action disabled={busy || !!notice || report.stale} onClick={addToReview}>
-        将自测题加入今日复习
-      </Action>
-      {notice && <p role="status">{notice}</p>}
-      <ErrorNotice error={error} />
+      {questions.length > 0 && (
+        <>
+          <h3>回忆自测</h3>
+          {questions.map((q, i) => (
+            <details key={i}>
+              <summary>{q.prompt}</summary>
+              {q.kind && <small>{QUESTION_KINDS[q.kind]}题</small>}
+              <p>{q.answer}</p>
+              <Evidence sources={q.evidence} />
+              {questions.length > 1 && report.questionStates && (
+                <Action disabled={busy || !!states[i] || report.stale} onClick={() => addToReview(i)}>
+                  {singleReviewLabel(states[i])}
+                </Action>
+              )}
+            </details>
+          ))}
+          <Action
+            disabled={busy || questions.every((_, i) => states[i]) || report.stale}
+            onClick={() => addToReview()}
+          >
+            {groupReviewLabel(questions.length, states)}
+          </Action>
+          {notice && <p role="status">{notice}</p>}
+          <ErrorNotice error={error} />
+        </>
+      )}
     </section>
   );
 }

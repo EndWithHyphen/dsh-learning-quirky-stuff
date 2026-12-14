@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { migrateWebCaptureLinks, latestWebQuoteId } from '../shared/canvas-quotes.js';
 import { normalizeConcept, layoutLearningCard } from '../src/learning-layout.js';
 import {
   ownedCardElements,
@@ -143,4 +144,44 @@ test('金句卡在窄画布折行并展开制表符时，仍保留原始换行�
   assert.ok(passage.text.endsWith('\n\n第二段！  '));
   assert.ok(passage.text.split('\n').length > 3);
   assert.ok(passage.y + passage.height <= layout.height);
+});
+test('旧网页摘录、金句及转换后的卡片把自动链接迁为出处，重复读取保留手工链接', () => {
+  const url = 'https://example.test/reader',
+    source = '文章';
+  const quoted = (id, text) => ({
+    id,
+    type: 'rectangle',
+    link: url,
+    customData: {
+      studyboard: { role: 'background', widget: 'quote', widgetId: id, values: { source, text } },
+    },
+  });
+  const excerpt = (id, text, extra = {}) => ({
+    id: 'excerpt-' + id.repeat(32),
+    type: 'text',
+    link: url,
+    originalText: text,
+    customData: { studyboard: { webSource: { title: source }, ...extra } },
+  });
+  const direct = quoted('quote-' + 'a'.repeat(32), '金句'),
+    full = quoted('converted', '原句'),
+    part = quoted('partial', '其中一句');
+  const passage = excerpt('b', '原句', { role: 'passage', widgetId: full.id });
+  const standalone = excerpt('c', '包含其中一句的段落');
+  const other = quoted('manual', '这是我自己添加的链接'),
+    image = { id: 'pic', type: 'image', link: url };
+  const scene = migrateWebCaptureLinks({ elements: [direct, full, part, passage, standalone, other, image] });
+  for (const e of scene.elements.slice(0, 5)) {
+    assert.equal(e.link, null);
+    assert.deepEqual(e.customData.studyboard.webSource, { title: source, url });
+  }
+  assert.equal(scene.elements[5], other);
+  assert.equal(scene.elements[6], image);
+  assert.equal(migrateWebCaptureLinks(scene), scene);
+  const fresh = { ...scene.elements[0], link: 'https://example.test/custom' };
+  assert.equal(migrateWebCaptureLinks({ elements: [fresh] }).elements[0].link, fresh.link);
+  assert.equal(
+    latestWebQuoteId({ scene, webQuoteReceipts: [direct.id, standalone.id, 'deleted'] }),
+    direct.id,
+  );
 });

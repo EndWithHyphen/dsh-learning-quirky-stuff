@@ -1,5 +1,6 @@
 import { saveSelection } from './bridge.js';
-import { tabContext, updateTabNote } from './tab-notes.js';
+import { openTabPanel, tabContext, updateTabNote, quoteLocationKey, seenQuoteKey } from './tab-notes.js';
+import { openBottom } from './docking.js';
 import { pageSelection, selectionNotice } from './selection-tool.js';
 
 const actions = new Map([
@@ -11,22 +12,48 @@ let storageTail = Promise.resolve();
 let retrying;
 const sending = new Map();
 
+function updateStorage(change) {
+  const work = storageTail.then(change);
+  storageTail = work.catch(() => {});
+  return work;
+}
 function updatePending(change) {
-  const work = storageTail.then(async () => {
+  return updateStorage(async () => {
     const previous = (await chrome.storage.local.get(storageKey))[storageKey] || [];
     const next = change(previous);
     if (next !== previous) await chrome.storage.local.set({ [storageKey]: next });
   });
-  storageTail = work.catch(() => {});
-  return work;
 }
 function forget(id) {
   return updatePending((items) => items.filter((item) => item.requestId !== id));
 }
-export function forgetPurgedSelections(ids, requests) {
-  return updatePending((items) => {
+export async function forgetPurgedSelections(ids, requests) {
+  await updatePending((items) => {
     const kept = items.filter((item) => !ids.has(item.reuseId) && !requests.has(item.requestId));
     return kept.length === items.length ? items : kept;
+  });
+  if (ids.size)
+    await updateStorage(() =>
+      chrome.storage.local.remove([...ids].flatMap((id) => [quoteLocationKey(id), seenQuoteKey(id)])),
+    );
+}
+function rememberQuote(item, saved) {
+  const key = quoteLocationKey(saved.id);
+  return updateStorage(async () => {
+    const old = (await chrome.storage.local.get(key))[key];
+    if (old?.requestId === item.requestId) return old;
+    if (old && old.capturedAt > (item.capturedAt || 0)) return null;
+    const target = {
+      noteId: saved.id,
+      elementId: saved.quoteId || saved.elementId,
+      url: saved.url,
+      tabId: item.tabId,
+      revision: saved.revision || 0,
+      capturedAt: item.capturedAt || 0,
+      requestId: item.requestId,
+    };
+    await chrome.storage.local.set({ [key]: target });
+    return target;
   });
 }
 async function feedback(tabId, badge, message) {
@@ -55,13 +82,13 @@ async function deliver(item) {
     const saved = panel?.handled ? panel.value : await saveSelection(item);
     if (!(saved?.elementId || saved?.quoteId) || saved.url !== item.url)
       throw new Error('未收到摘录保存回执');
-    await forget(item.requestId);
     // The clip belongs to its original page even if the tab navigated or closed during the save.
     const tab = await originalTab(item);
     const message = item.kind === 'excerpt' ? '已摘录到画布' : '已记为金句';
+    let context;
     if (tab) {
-      await updateTabNote(tab.id, (current) =>
-        current?.url === item.url
+      context = await updateTabNote(tab.id, (current) =>
+        current?.url === item.url && current.id
           ? current
           : {
               id: saved.id,
@@ -69,14 +96,32 @@ async function deliver(item) {
               url: saved.url,
               tabId: tab.id,
               windowId: tab.windowId,
-              requestId: item.requestId,
+              requestId: current?.url === item.url ? current.requestId || item.requestId : item.requestId,
               status: 'ready',
               reused: saved.reused,
             },
       ).catch(() => {});
       await feedback(tab.id, '✓', message + ' · ' + saved.title);
     }
-    return { ok: true, queued: false, message };
+    const quote = item.kind !== 'excerpt' && (await rememberQuote(item, saved));
+    await forget(item.requestId);
+    return {
+      ok: true,
+      queued: false,
+      message,
+      ...(quote && !panel?.handled && context?.id === saved.id
+        ? {
+            canvasContext: {
+              id: saved.id,
+              title: saved.title,
+              url: saved.url,
+              tabId: tab.id,
+              windowId: tab.windowId,
+              status: 'ready',
+            },
+          }
+        : {}),
+    };
   } catch (error) {
     const tab = await originalTab(item);
     if (error.code === 'NOTE_PURGED') {
@@ -121,16 +166,25 @@ function webUrl(raw) {
   if (url.href.length > 10000) throw new Error('网页链接过长，无法保存这条摘录');
   return url.href;
 }
-export async function recordSelection(tab, text, sourceUrl = tab?.url, kind = 'excerpt') {
+export async function recordSelection(tab, text, sourceUrl = tab?.url, kind = 'excerpt', docked = false) {
   if (!Number.isInteger(tab?.id)) throw new Error('无法确定摘录的标签页');
   if (kind !== 'excerpt' && kind !== 'quote') throw new Error('未知的摘录方式');
   if (typeof text !== 'string' || !text.trim()) throw new Error('请先选中网页上的文字');
   if (text.length > 6000) throw new Error('单条摘录最多 6000 个字符，请缩短选区');
   const url = webUrl(tab.url),
-    link = webUrl(sourceUrl),
-    prior = await tabContext(tab);
+    link = webUrl(sourceUrl);
+  // Use the capture gesture for Chrome's side panel, before waiting on storage or the DSH bridge.
+  const opening =
+    kind === 'quote' && !docked
+      ? openTabPanel(tab.id).then(
+          () => true,
+          () => false,
+        )
+      : null;
+  const prior = await tabContext(tab);
   const item = {
     requestId: crypto.randomUUID(),
+    capturedAt: Date.now(),
     kind,
     text,
     url,
@@ -144,7 +198,17 @@ export async function recordSelection(tab, text, sourceUrl = tab?.url, kind = 'e
     if (items.length >= 100) throw new Error('已有 100 条摘录等待同步，请先连接 DSH');
     return [...items, item];
   });
-  return sync(item);
+  const { canvasContext, ...result } = await sync(item);
+  if (canvasContext && !(await opening)) {
+    // Some Chrome versions release keyboard activation while reading the DOM selection.
+    // The in-page drawer can still show the saved card on the original active tab.
+    try {
+      await openBottom(canvasContext);
+    } catch {
+      result.message = '已记为金句，打开这篇笔记时会自动显示';
+    }
+  }
+  return result;
 }
 export async function enableSelectionTool(tab) {
   if (!chrome.scripting) return;
@@ -206,7 +270,12 @@ async function captureSelected(tab, kind, menu) {
         throw new Error('无法读取当前网页的选区，请在网页正文重新选择');
     }
     const sourceUrl = /^https?:\/\//i.test(link) ? link : pageUrl;
-    const result = await recordSelection({ ...tab, url: pageUrl }, text, sourceUrl, kind);
+    let docked = live?.docked;
+    if (kind === 'quote' && docked === undefined && menu?.frameId) {
+      const key = 'dock:' + tab.id;
+      docked = (await chrome.storage.session.get(key))[key]?.context?.url === pageUrl;
+    }
+    const result = await recordSelection({ ...tab, url: pageUrl }, text, sourceUrl, kind, docked);
     notice = result.ok ? (result.queued ? '已暂存，等待同步到 DSH' : result.message) : result.error;
   } catch (error) {
     await feedback(tab?.id, '!', error.message);
@@ -214,11 +283,7 @@ async function captureSelected(tab, kind, menu) {
   }
   if (tab?.id != null && pageUrl)
     await chrome.scripting
-      .executeScript({
-        target: { tabId: tab.id },
-        func: selectionNotice,
-        args: [pageUrl, notice],
-      })
+      .executeScript({ target: { tabId: tab.id }, func: selectionNotice, args: [pageUrl, notice] })
       .catch(() => {});
 }
 

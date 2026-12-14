@@ -1,4 +1,5 @@
 import { request } from './bridge.js';
+import { singleReviewLabel, groupReviewLabel, enrollmentNotice } from './study-review.js';
 const call = async (action) => (await request('/module', action)).value;
 const versionLabel = (template) => {
   const name =
@@ -21,6 +22,38 @@ export function createPreviewPanel(root, studyPage, templateSelect) {
     working = false,
     task = null,
     timer = null;
+  function showTemplateName() {
+    templateSelect.title = templateSelect.selectedOptions[0]?.textContent || '';
+  }
+  templateSelect?.addEventListener('change', showTemplateName);
+  function setTemplates(items = [{ id: 'default', name: '默认模板' }]) {
+    if (!templateSelect) return;
+    const selected = templateSelect.value || 'default';
+    const available = items.map(({ id, name }) => ({ id, name, disabled: false }));
+    if (!items.some((item) => item.id === selected))
+      available.push({ id: selected, name: '模板已删除，请重新选择', disabled: true });
+    const options = templateSelect.options;
+    if (
+      options.length !== available.length ||
+      available.some(
+        (item, i) =>
+          options[i].value !== item.id ||
+          options[i].textContent !== item.name ||
+          options[i].disabled !== item.disabled,
+      )
+    ) {
+      templateSelect.replaceChildren(
+        ...available.map((item) => {
+          const option = node('option', item.name);
+          option.value = item.id;
+          option.disabled = item.disabled;
+          return option;
+        }),
+      );
+    }
+    if (templateSelect.value !== selected) templateSelect.value = selected;
+    showTemplateName();
+  }
   const idleText = '可直接总结当前网页，也可读取材料与已有笔记对照。';
   const status = node('p', idleText, 'preview-status'),
     read = node('button', '读取当前页面'),
@@ -104,6 +137,51 @@ export function createPreviewPanel(root, studyPage, templateSelect) {
       card.append(sourceButton(source));
     return card;
   }
+  function appendQuestions(section, questions, enrollment, report) {
+    section.append(node('h3', '回忆自测'));
+    const buttons = [];
+    let states = report.questionStates || [];
+    const all = node('button');
+    const notice = node('p');
+    notice.setAttribute('role', 'status');
+    function updateButtons(busy) {
+      buttons.forEach((button, i) => {
+        button.textContent = singleReviewLabel(states[i]);
+        button.disabled = busy || report.stale || !!states[i];
+      });
+      all.textContent = groupReviewLabel(questions.length, states);
+      all.disabled = busy || report.stale || questions.every((_, i) => states[i]);
+    }
+    async function enroll(index) {
+      updateButtons(true);
+      try {
+        const result = await call(index === undefined ? enrollment : { ...enrollment, questionIndex: index });
+        states = result.questionStates || [];
+        notice.textContent = enrollmentNotice(result);
+      } catch (e) {
+        notice.textContent = e.message;
+      } finally {
+        updateButtons(false);
+      }
+    }
+    questions.forEach((question, i) => {
+      const item = node('details');
+      item.append(node('summary', question.prompt));
+      if (question.kind)
+        item.append(node('small', { recall: '回忆题', explain: '解释题', apply: '应用题' }[question.kind]));
+      item.append(claim({ text: question.answer, evidence: question.evidence }));
+      if (questions.length > 1 && report.questionStates) {
+        const button = node('button', '只加入本题');
+        button.onclick = () => enroll(i);
+        buttons.push(button);
+        item.append(button);
+      }
+      section.append(item);
+    });
+    all.onclick = () => enroll();
+    updateButtons(false);
+    section.append(all, notice);
+  }
   function render() {
     output.replaceChildren();
     if (versions.length > 1) {
@@ -166,31 +244,8 @@ export function createPreviewPanel(root, studyPage, templateSelect) {
         item.append(node('p', '记忆提示 · ' + point.cue, 'preview-cue'));
         section.append(item);
       }
-      section.append(node('h3', '回忆自测'));
-      for (const question of study.reviewQuestions) {
-        const item = node('details');
-        item.append(
-          node('summary', question.prompt),
-          claim({ text: question.answer, evidence: question.evidence }),
-        );
-        section.append(item);
-      }
-      const enroll = node('button', '将自测题加入今日复习'),
-        notice = node('p');
-      notice.setAttribute('role', 'status');
-      enroll.onclick = async () => {
-        enroll.disabled = true;
-        try {
-          const result = await call(enrollment);
-          notice.textContent = result.suspended
-            ? `已加入 ${result.total - result.suspended} 道，${result.suspended} 道已停用。`
-            : `${result.total} 道自测题已加入今日复习。`;
-        } catch (e) {
-          notice.textContent = e.message;
-          enroll.disabled = false;
-        }
-      };
-      section.append(enroll, notice);
+      if (study.reviewQuestions.length)
+        appendQuestions(section, study.reviewQuestions, enrollment, studyReport);
       output.append(section);
     }
     if (report?.unavailable) {
@@ -379,24 +434,7 @@ export function createPreviewPanel(root, studyPage, templateSelect) {
     }
   };
   return {
-    setTemplates(items = [{ id: 'default', name: '默认模板' }]) {
-      if (!templateSelect) return;
-      const selected = templateSelect.value || 'default';
-      templateSelect.replaceChildren(
-        ...items.map((item) => {
-          const option = node('option', item.name);
-          option.value = item.id;
-          return option;
-        }),
-      );
-      if (!items.some((item) => item.id === selected)) {
-        const missing = node('option', '模板已删除，请重新选择');
-        missing.value = selected;
-        missing.disabled = true;
-        templateSelect.append(missing);
-      }
-      templateSelect.value = selected;
-    },
+    setTemplates,
     summarizePage(openPanel) {
       return capture({ study: true, openPanel });
     },
@@ -448,6 +486,7 @@ export function createPreviewPanel(root, studyPage, templateSelect) {
       } catch {}
     },
     dispose() {
+      templateSelect?.removeEventListener('change', showTemplateName);
       clearTimeout(timer);
       epoch++;
     },

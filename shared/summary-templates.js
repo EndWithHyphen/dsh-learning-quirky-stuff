@@ -1,4 +1,5 @@
 export const DEFAULT_SUMMARY_TEMPLATE = { id: 'default', name: '默认模板', revision: 1, prompt: '' };
+export const MAX_TEMPLATE_REQUIREMENTS = 4000;
 export const SUMMARY_PRESETS = [
   DEFAULT_SUMMARY_TEMPLATE,
   {
@@ -17,13 +18,21 @@ export const SUMMARY_PRESETS = [
   },
 ];
 
-export const summaryTemplates = (custom = []) => [...SUMMARY_PRESETS, ...custom];
+export function summaryTemplates(saved = []) {
+  const templates = new Map(SUMMARY_PRESETS.map((preset) => [preset.id, preset]));
+  for (const template of saved) templates.set(template.id, template);
+  return [...templates.values()];
+}
 
 export function resolveSummaryTemplate(id, custom = []) {
   const wanted = id ?? DEFAULT_SUMMARY_TEMPLATE.id;
   const template = summaryTemplates(custom).find((item) => item.id === wanted);
   if (!template) throw new Error('这套总结模板已不存在，请重新选择');
-  return { ...template };
+  return structuredClone(template);
+}
+
+export function templateMetadata({ id, name, revision, common }) {
+  return { id, name, revision, ...(common ? { common: { revision: common.revision } } : {}) };
 }
 
 export function templateLabel(template = DEFAULT_SUMMARY_TEMPLATE) {

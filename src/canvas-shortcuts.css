@@ -175,6 +175,26 @@
   background: #e3e0ff;
   color: #40308d;
 }
+.study-tools .study-tools-buttons button.study-tool-fit {
+  position: relative;
+  margin-inline-start: 6px;
+  width: auto;
+  padding-inline: 4px;
+  gap: 3px;
+}
+.study-fit-label {
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.study-tool-fit::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  height: 16px;
+  border-left: 1px solid currentColor;
+  opacity: 0.22;
+}
 .study-tools button:hover {
   background: #eef2ef;
 }

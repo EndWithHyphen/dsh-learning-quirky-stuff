@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLearning } from './context.jsx';
 import { timestampUrl } from '../../shared/material-text.js';
+import { modelForRoute } from '../../shared/model-route.js';
 
 export const Action = ({ children, primary = false, ...props }) => (
   <button {...props} className={'sb-button ' + (primary ? 'sb-primary ' : '') + (props.className || '')}>
@@ -45,10 +46,8 @@ export function ModelPicker({ feature }) {
   }, []);
   const route = learning.settings?.models?.[feature],
     value = route?.provider ? route.provider + '\n' + route.model : '',
-    selected =
-      learning.models.find((model) => model.provider + '\n' + model.id === value) ||
-      learning.models.find((model) => model.configured) ||
-      learning.models[0];
+    defaultModel = modelForRoute(learning.models),
+    selected = modelForRoute(learning.models, route);
   async function choose(value) {
     setBusy(true);
     try {
@@ -71,7 +70,7 @@ export function ModelPicker({ feature }) {
           onChange={(event) => choose(event.target.value)}
           disabled={busy}
         >
-          <option value="">沿用默认模型{selected ? ' · ' + selected.name : ''}</option>
+          <option value="">沿用默认模型{defaultModel ? ' · ' + defaultModel.name : ''}</option>
           {learning.models.map((model) => (
             <option key={model.provider + model.id} value={model.provider + '\n' + model.id}>
               {model.name}

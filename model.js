@@ -8,6 +8,7 @@ import { ModelGateway } from './server/ai/gateway.js';
 import { sourceImageCatalog, sourceAssets, originalSummaryElements } from './summary-sources.js';
 import { canvasSummaryInstructions, SUMMARY_PROMPT_VERSION } from './summary-prompt.js';
 import { resolveSummaryTemplate } from './shared/summary-templates.js';
+import { templateStudySchema } from './shared/template-review.js';
 import { INFOGRAPHIC_INSTRUCTIONS, normalizeInfographics } from './shared/infographics.js';
 import { visualSourceSnapshot, infographicSourceIds } from './server/infographic-sources.js';
 
@@ -25,7 +26,12 @@ export async function awaitJobCleanup(jobs) {
     clearTimeout(timer);
   }
 }
-export function buildSummaryPrompt(board, r, template = resolveSummaryTemplate(r.templateId)) {
+export function buildSummaryPrompt(
+  board,
+  r,
+  template = resolveSummaryTemplate(r.templateId),
+  schema = templateStudySchema(STUDY_SCHEMA, 'questions', template.review),
+) {
   r = { ...r, elements: originalSummaryElements(r.elements || [], board.summaries || []) };
   const texts = (r.elements || [])
     .filter((e) => e.type === 'text' && !e.isDeleted)
@@ -60,8 +66,44 @@ export function buildSummaryPrompt(board, r, template = resolveSummaryTemplate(r
       ? '本次关闭自动信息图。infographics 必须为空数组，visualDecision 留空。原有原图引用与简单示意图按内容需要选择。'
       : INFOGRAPHIC_INSTRUCTIONS;
   const visualSources = visualSourceSnapshot(board, r.elements, r.scope);
-  return `${canvasSummaryInstructions(template)}\n\n${visuals}\n\n输出 JSON Schema：\n${JSON.stringify(STUDY_SCHEMA)}\n\n【提供的资料】\n${context}\n\n图文来源：${JSON.stringify(visualSources).slice(0, 45000)}\n\n【用户学习目标】\n${(r.instructions || '').slice(0, 2500) || '围绕材料主题，整理重点及其联系，选择有助于理解的图文表达。'}\n\n【配图识别】\n${r.images?.length ? '附图先是整张画布的分区预览，随后是带 S 编号的原图细节。原图索引位于 sourceImages，sourceFigures 与信息图图片从中选择相关的 S 编号。' : '本次没有提供原图，sourceFigures 必须为空数组，信息图不得使用 image 节点。'}`;
+  return `${canvasSummaryInstructions(template)}\n\n${visuals}\n\n输出 JSON Schema：\n${JSON.stringify(schema)}\n\n【提供的资料】\n${context}\n\n图文来源：${JSON.stringify(visualSources).slice(0, 45000)}\n\n【用户学习目标】\n${(r.instructions || '').slice(0, 2500) || '围绕材料主题，整理重点及其联系，选择有助于理解的图文表达。'}\n\n【配图识别】\n${r.images?.length ? '附图先是整张画布的分区预览，随后是带 S 编号的原图细节。原图索引位于 sourceImages，sourceFigures 与信息图图片从中选择相关的 S 编号。' : '本次没有提供原图，sourceFigures 必须为空数组，信息图不得使用 image 节点。'}`;
 }
+export function validateCanvasInput(images, elements) {
+  if (!Array.isArray(images) || images.length > 20) throw new Error('请选择白板内容后再总结');
+  if (!Array.isArray(elements) || elements.length > 50000) throw new Error('学习内容不正确');
+  if (
+    images.some(
+      (i) =>
+        !i ||
+        !['image/png', 'image/jpeg'].includes(i.mimeType) ||
+        typeof i.data !== 'string' ||
+        i.data.length > 12_000_000 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(i.data),
+    )
+  )
+    throw new Error('白板预览图过大或格式不正确');
+}
+
+export function canvasStudyResult(text, review, board, options, allowInfographics) {
+  let study;
+  try {
+    study = parseStudy(text, review);
+  } catch (e) {
+    throw new Error('模型返回的学习结构不完整，请重试。' + e.message);
+  }
+  if (review?.limit !== 0 && !study.questions.length) throw new Error('模型未生成有效的核心复习题，请重试');
+  const visualSources = visualSourceSnapshot(board, options.elements, options.scope).filter(
+    (s) => s.kind !== 'image' || options.images.length,
+  );
+  study.infographics =
+    options.infographics && allowInfographics
+      ? normalizeInfographics(study.infographics, { sources: visualSources })
+      : [];
+  const usedSources = new Set(infographicSourceIds(study.infographics));
+  const assets = sourceAssets(study, board, options.elements);
+  return { study, assets, visualSources: visualSources.filter((s) => usedSources.has(s.id)) };
+}
+
 export class SummaryJobs {
   constructor(
     ctx,
@@ -78,20 +120,8 @@ export class SummaryJobs {
   async start(r) {
     if (!r || !['summary', 'expand', 'restructure'].includes(r.mode || 'summary'))
       throw new Error('学习任务类型不支持');
-    r = { ...r, includeReview: true, images: r.images || [], elements: r.elements || [] };
-    if (!Array.isArray(r.images) || r.images.length > 20) throw new Error('请选择白板内容后再总结');
-    if (!Array.isArray(r.elements) || r.elements.length > 50000) throw new Error('学习内容不正确');
-    if (
-      r.images.some(
-        (i) =>
-          !i ||
-          !['image/png', 'image/jpeg'].includes(i.mimeType) ||
-          typeof i.data !== 'string' ||
-          i.data.length > 12_000_000 ||
-          !/^[A-Za-z0-9+/]+={0,2}$/.test(i.data),
-      )
-    )
-      throw new Error('白板预览图过大或格式不正确');
+    r = { ...r, images: r.images || [], elements: r.elements || [] };
+    validateCanvasInput(r.images, r.elements);
     const b = await this.store.read(r.id);
     const parent =
       ['expand', 'restructure'].includes(r.mode) && b.summaries.find((s) => s.id === r.parentSummaryId);
@@ -117,7 +147,8 @@ export class SummaryJobs {
     };
     if (r.images.length && !model.vision)
       throw new Error('白板含有图像，请选择支持图片的模型；纯文字拓展可用文字模型');
-    const prompt = buildSummaryPrompt(b, r, template);
+    const schema = templateStudySchema(STUDY_SCHEMA, 'questions', template.review);
+    const prompt = buildSummaryPrompt(b, r, template, schema);
     if ([...this.jobs.values()].some((j) => j.boardId === r.id && j.status === 'running'))
       throw new Error('这篇笔记正在生成学习内容，请等待或取消');
     const job = {
@@ -133,7 +164,7 @@ export class SummaryJobs {
       createdAt: new Date().toISOString(),
     };
     this.jobs.set(job.id, job);
-    job.task = this.run(job, b, r, prompt, template).catch((e) => {
+    job.task = this.run(job, b, r, prompt, template, schema).catch((e) => {
       job.status = 'error';
       job.error = e.message;
     });
@@ -189,7 +220,7 @@ export class SummaryJobs {
         );
     return Promise.allSettled([...this.jobs.values()].map((job) => job.task));
   }
-  async run(job, b, r, prompt, template) {
+  async run(job, b, r, prompt, template, schema) {
     const timer = setTimeout(
       () =>
         job.controller.abort(
@@ -220,7 +251,7 @@ export class SummaryJobs {
         provider: r.provider,
         model: r.model,
         reasoningEffort: r.reasoningEffort || null,
-        includeReview: true,
+        includeReview: template.review?.limit !== 0,
         content,
         createdAt: job.createdAt,
       };
@@ -233,34 +264,25 @@ export class SummaryJobs {
           prompt,
           images: r.images,
           content,
-          schema: STUDY_SCHEMA,
+          schema,
           signal: job.controller.signal,
           progress: (p) => (job.phase = p),
           maxTokens: r.infographics ? 15000 : 8000,
         })
       ).text;
       if (job.controller.signal.aborted) throw job.controller.signal.reason || new Error('生成已取消');
-      let study;
-      try {
-        study = parseStudy(job.text);
-      } catch (e) {
-        throw new Error('模型返回的学习结构不完整，请重试。' + e.message);
-      }
-      if (!study.questions.length) throw new Error('模型未生成有效的核心复习题，请重试');
-      const visualSources = visualSourceSnapshot(b, r.elements, r.scope).filter(
-        (s) => s.kind !== 'image' || r.images.length,
+      const { study, assets, visualSources } = canvasStudyResult(
+        job.text,
+        template.review,
+        b,
+        r,
+        this.infographicsEnabled(),
       );
-      study.infographics =
-        r.infographics && this.infographicsEnabled()
-          ? normalizeInfographics(study.infographics, { sources: visualSources })
-          : [];
-      const usedSources = new Set(infographicSourceIds(study.infographics));
-      const assets = sourceAssets(study, b, r.elements);
       job.summary = await this.store.addSummary(b.id, {
         text: studyText(study),
         study,
         assets,
-        visualSources: visualSources.filter((s) => usedSources.has(s.id)),
+        visualSources,
         reasoningEffort: r.reasoningEffort || null,
         annotations: [],
         sourceRevision: b.revision,

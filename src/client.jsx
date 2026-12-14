@@ -24,6 +24,8 @@ import { PDF_MAX_BYTES } from '../shared/pdf.js';
 import { packageNoteBackup } from './pdf/backup.js';
 const PdfWorkspace = React.lazy(() => import('./pdf/workspace.jsx'));
 import LearningWidgets from './learning-widgets.jsx';
+import { focusQuote } from './quote-location.js';
+import { latestWebQuoteId, migrateWebCaptureLinks } from '../shared/canvas-quotes.js';
 import { summaryCanvas } from './summary-canvas.js';
 import { originalSummaryElements } from '../summary-sources.js';
 import widgetCSS from './learning-widgets.css';
@@ -1191,6 +1193,7 @@ const Board = React.forwardRef(function Board(
   const [ready, setReady] = useState(false),
     [recover, setRecover] = useState(null),
     [initial, setInitial] = useState(board.scene),
+    [latestWebQuote, setLatestWebQuote] = useState(() => latestWebQuoteId(board)),
     [saveState, setSaveState] = useState('saved'),
     [summaryOpen, setSummaryOpen] = useState(!!board._focusSummaryId || !!board._sourceFocus?.systemStudyId),
     [summaries, setSummaries] = useState(board.summaries),
@@ -1203,6 +1206,7 @@ const Board = React.forwardRef(function Board(
   const [pdfReading, setPdfReading] = useState(false),
     [pdfSaving, setPdfSaving] = useState(false);
   const pdfWorkspace = useRef();
+  const displayScene = React.useMemo(() => migrateWebCaptureLinks(initial), [initial]);
   const canvasRoot = useRef(null),
     shortcutActions = useRef({}),
     learningWidgets = useRef(null),
@@ -1338,6 +1342,7 @@ const Board = React.forwardRef(function Board(
         const fresh = await api('execute', { action: 'read', id: board.id });
         if (stopped || dirty.current || saving.current) return;
         setSummaries(fresh.summaries);
+        setLatestWebQuote(latestWebQuoteId(fresh));
         onUpdate({ webNotes: fresh.webNotes, webImageCount: fresh.webImages?.length || 0 });
         if (fresh.revision !== rev.current) {
           scene.current = fresh.scene;
@@ -1356,6 +1361,31 @@ const Board = React.forwardRef(function Board(
   }, [api, board.id]);
 
   useEffect(() => {
+    if (!ready) return;
+    const seenKey = 'studyboard-located-quote:' + board.id;
+    const incoming =
+      !board._sourceFocus &&
+      !board._focusSummaryId &&
+      !board._pdfImport &&
+      !recover &&
+      !summaryOpen &&
+      latestWebQuote &&
+      localStorage.getItem(seenKey) !== latestWebQuote;
+    if (!incoming) return;
+    let frame,
+      attempts = 0;
+    const locate = () => {
+      if (focusQuote(excali.current, canvasRoot.current, latestWebQuote))
+        localStorage.setItem(seenKey, latestWebQuote);
+      else if (attempts++ < 30) frame = requestAnimationFrame(locate);
+    };
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(locate);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, canvasEpoch, board.id, board._sourceFocus?.token, latestWebQuote, !!recover, summaryOpen]);
+
+  useEffect(() => {
     if (!ready || !board._sourceFocus) return;
     let frame,
       attempts = 0;
@@ -1368,6 +1398,7 @@ const Board = React.forwardRef(function Board(
       const ids = board._sourceFocus.elementIds || [],
         elements = excali.current.getSceneElements().filter((element) => ids.includes(element.id));
       if (elements.length) {
+        if (elements.length === 1 && focusQuote(excali.current, canvasRoot.current, elements[0].id)) return;
         excali.current.updateScene({
           appState: { selectedElementIds: Object.fromEntries(elements.map((element) => [element.id, true])) },
         });
@@ -1377,7 +1408,9 @@ const Board = React.forwardRef(function Board(
       if (board._sourceFocus.kind === 'notes')
         highlightText(document.querySelector('.sb-web-notes>div'), board._sourceFocus.textQuote);
     };
-    frame = requestAnimationFrame(focus);
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(focus);
+    });
     return () => cancelAnimationFrame(frame);
   }, [ready, canvasEpoch, board._sourceFocus?.token]);
   function change(elements, state, files) {
@@ -1412,7 +1445,7 @@ const Board = React.forwardRef(function Board(
     }).catch(errorRef.current);
     timer.current = setTimeout(() => flush().catch(errorRef.current), 1100);
   }
-  async function generate(options) {
+  async function generate(options, signal) {
     await flush();
     const latest = await api('execute', { action: 'read', id: board.id });
     if (latest.revision !== rev.current) {
@@ -1425,7 +1458,7 @@ const Board = React.forwardRef(function Board(
     onUpdate({ webNotes: latest.webNotes });
     let images = [],
       elements = [];
-    if (options.mode === 'summary' || options.mode === 'systemStudy') {
+    if (['summary', 'templatePreview', 'systemStudy'].includes(options.mode)) {
       const selected = excali.current.getAppState().selectedElementIds || {};
       elements = originalSummaryElements(scene.current.elements, latest.summaries).filter(
         (e) => options.scope !== 'selection' || selected[e.id] || (e.containerId && selected[e.containerId]),
@@ -1439,6 +1472,23 @@ const Board = React.forwardRef(function Board(
         throw new Error(t(options.scope === 'selection' ? 'noSelection' : 'emptyHint'));
       if (elements.length && options.useImages !== false)
         images = await summaryImages(scene.current, elements);
+    }
+    if (options.mode === 'templatePreview') {
+      signal?.throwIfAborted();
+      return api('execute', {
+        action: 'summaryTemplates.preview',
+        surface: 'canvas',
+        boardId: board.id,
+        revision: rev.current,
+        images,
+        elements,
+        draft: options.draft,
+        scope: options.scope,
+        instructions: options.instructions,
+        ...(options.provider && options.model
+          ? { route: { provider: options.provider, model: options.model } }
+          : {}),
+      });
     }
     if (options.mode === 'systemStudy')
       return api('execute', {
@@ -1634,7 +1684,7 @@ const Board = React.forwardRef(function Board(
                   excali.current = value;
                 }}
                 initialData={{
-                  ...initial,
+                  ...displayScene,
                   appState: {
                     ...initial.appState,
                     currentItemFontFamily: 2,
@@ -1674,6 +1724,9 @@ const Board = React.forwardRef(function Board(
         {summaryOpen && (
           <StudyPanel
             board={{ ...board, summaries }}
+            hasCanvasContent={
+              !!board.webNotes?.text?.trim() || scene.current.elements.some((e) => !e.isDeleted)
+            }
             api={api}
             onError={onError}
             onToast={onToast}

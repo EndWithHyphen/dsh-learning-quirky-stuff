@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import { build } from 'esbuild';
 import { mkdir } from 'node:fs/promises';
 import { studyFixture } from './fixture.mjs';
+import { runTemplatePreview } from '../src/template-preview.js';
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
 for (const name of ['window', 'document', 'HTMLElement', 'Node', 'localStorage', 'MutationObserver'])
   globalThis[name] = dom.window[name];
@@ -19,6 +20,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
+  loader: { '.css': 'text' },
   external: ['react'],
   logLevel: 'silent',
 });
@@ -33,6 +35,23 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   window.getSelection()?.removeAllRanges();
+});
+test('关闭模板窗口时，即使试生成编号尚未返回也会释放任务', async () => {
+  const controller = new AbortController(),
+    calls = [];
+  const start = Promise.withResolvers();
+  const preview = runTemplatePreview(
+    async (_method, request) => {
+      calls.push(request);
+    },
+    () => start.promise,
+    controller.signal,
+    () => {},
+  );
+  controller.abort();
+  start.resolve({ id: 'trial1' });
+  await assert.rejects(preview, { name: 'AbortError' });
+  assert.deepEqual(calls, [{ action: 'summaryTemplates.closePreview', id: 'trial1' }]);
 });
 test('自测默认隐藏答案，用户作答后才揭晓，可再次收起', () => {
   const q = studyFixture.questions[0],

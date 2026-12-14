@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   Excalidraw,
   MainMenu,
@@ -17,6 +17,8 @@ import CanvasShortcutHelp from './canvas-shortcut-help.jsx';
 import shortcutCSS from './canvas-shortcuts.css';
 import ImageText from './image-text.jsx';
 import CanvasTools from './canvas-tools.jsx';
+import { migrateWebCaptureLinks } from '../shared/canvas-quotes.js';
+import { focusQuote } from './quote-location.js';
 import CanvasComments from './canvas-comments.jsx';
 import LearningWidgets from './learning-widgets.jsx';
 import widgetCSS from './learning-widgets.css';
@@ -109,7 +111,7 @@ export async function mount(root, context, callbacks = {}) {
       else if (kind === 'saved') setProblem?.(null);
     },
   });
-  const initial = await session.load();
+  const initial = migrateWebCaptureLinks(await session.load());
   let readyResolve;
   const ready = new Promise((r) => (readyResolve = r));
   function fit(target = api?.getSceneElements()) {
@@ -144,7 +146,7 @@ export async function mount(root, context, callbacks = {}) {
   function apply(scene, focusId) {
     applying = true;
     try {
-      const elements = restoreElements(scene.elements, null);
+      const elements = restoreElements(migrateWebCaptureLinks(scene).elements, null);
       api.addFiles(Object.values(scene.files));
       api.updateScene({
         elements,
@@ -154,7 +156,7 @@ export async function mount(root, context, callbacks = {}) {
         },
         captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       });
-      lastHash = signature(elements, api.getAppState(), api.getFiles());
+      lastHash = signature(api.getSceneElementsIncludingDeleted(), api.getAppState(), api.getFiles());
       if (focusId) {
         const target = elements.find((e) => e.id === focusId && !e.isDeleted);
         if (target) {
@@ -192,10 +194,11 @@ export async function mount(root, context, callbacks = {}) {
       const elements = api.getSceneElementsIncludingDeleted(),
         state = api.getAppState(),
         files = { ...session.scene.files, ...api.getFiles() };
-      if (
-        signature(elements, state, files) !==
-        signature(session.scene.elements, session.scene.appState, session.scene.files)
-      )
+      const rendered = signature(elements, state, files);
+      // Restoring a server scene can normalize element versions. A camera move or a panel switch is not an edit.
+      if (rendered === lastHash) return;
+      lastHash = rendered;
+      if (rendered !== signature(session.scene.elements, session.scene.appState, session.scene.files))
         session.change({ elements: elements.map((e) => ({ ...e })), appState: cleanState(state), files });
     }
   }
@@ -224,6 +227,15 @@ export async function mount(root, context, callbacks = {}) {
   }
   function Canvas() {
     const [shortcutsOpen, updateShortcuts] = useState(false);
+    const [theme, setTheme] = useState(() =>
+      matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    );
+    React.useEffect(() => {
+      const media = matchMedia('(prefers-color-scheme: dark)');
+      const update = () => setTheme(media.matches ? 'dark' : 'light');
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
+    }, []);
     setShortcutHelp = updateShortcuts;
     const [message, updateMessage] = useState(
         session.conflict
@@ -237,25 +249,26 @@ export async function mount(root, context, callbacks = {}) {
       );
     setMessage = updateMessage;
     setProblem = updateProblem;
+    const actions = (
+      <div className="editor-actions">
+        {[
+          ['tiles', '学习控件', '学习控件', () => widgetsRef.current?.openMenu()],
+          ['focus', '专注画布', '专注画布（Option/Alt + Shift + F）', () => callbacks.onFocus?.(true)],
+          ['keys', '快捷键', '画布快捷键（?）', () => updateShortcuts(true)],
+          ['save', '保存', '立即保存（Option/Alt + S）', action(flushCanvas)],
+        ].map(([icon, label, title, onClick]) => (
+          <button type="button" key={icon} aria-label={label} title={title} onClick={onClick}>
+            <svg className="panel-icon" aria-hidden="true">
+              <use href={'#i-' + icon} />
+            </svg>
+            <span className="action-label">{label}</span>
+          </button>
+        ))}
+      </div>
+    );
     return (
       <>
-        <div className="canvas-status">
-          <span role="status" title={message}>
-            {message}
-          </span>
-          <div>
-            <button onClick={() => widgetsRef.current?.openMenu()}>学习控件</button>
-            <button title="占满插件面板（Option/Alt + Shift + F）" onClick={() => callbacks.onFocus?.(true)}>
-              专注画布
-            </button>
-            <button title="画布快捷键（?）" onClick={() => updateShortcuts(true)}>
-              快捷键
-            </button>
-            <button title="立即保存（Option/Alt + S）" onClick={action(() => flushCanvas())}>
-              保存
-            </button>
-          </div>
-        </div>
+        {callbacks.actionsRoot ? createPortal(actions, callbacks.actionsRoot) : actions}
         {problem && (
           <div className="canvas-problem" role="alert">
             <p>{problem.message}</p>
@@ -322,6 +335,7 @@ export async function mount(root, context, callbacks = {}) {
             }}
             onChange={changed}
             langCode="zh-CN"
+            theme={theme}
             name={context.title}
             handleKeyboardGlobally={false}
             UIOptions={{
@@ -339,6 +353,11 @@ export async function mount(root, context, callbacks = {}) {
               <MainMenu.DefaultItems.ClearCanvas />
             </MainMenu>
           </Excalidraw>
+        </div>
+        <div className="canvas-status">
+          <span role="status" title={message}>
+            {message}
+          </span>
         </div>
         <LearningWidgets ref={widgetsRef} apiRef={apiRef} rootRef={rootRef} />
 
@@ -400,6 +419,7 @@ export async function mount(root, context, callbacks = {}) {
     setBusy(value) {
       busy = value;
       root.inert = value;
+      if (callbacks.actionsRoot) callbacks.actionsRoot.inert = value;
       root.classList.toggle('is-busy', value);
       if (!value && pendingFocus) {
         pendingFocus = false;
@@ -418,6 +438,9 @@ export async function mount(root, context, callbacks = {}) {
         api.setActiveTool({ type: 'selection' });
         focusCanvas(root);
       }
+    },
+    locateQuote(id) {
+      return !disposed && focusQuote(api, root, id);
     },
     viewport() {
       const r = root.querySelector('.excalidraw')?.getBoundingClientRect(),
@@ -465,7 +488,8 @@ export async function mount(root, context, callbacks = {}) {
         s.newElement ||
         s.multiElement ||
         s.editingLinearElement ||
-        root.dataset.learningPlacement
+        root.dataset.learningPlacement ||
+        root.querySelector('[role="dialog"], dialog[open]')
       );
     },
     refresh: refreshCoordinates,
@@ -479,6 +503,7 @@ export async function mount(root, context, callbacks = {}) {
       window.removeEventListener('resize', scheduleCoordinates);
       root.removeEventListener('pointerdown', refreshCoordinates, true);
       view.unmount();
+      if (callbacks.actionsRoot) callbacks.actionsRoot.inert = false;
       if (discard) await session.discard();
       else await session.dispose();
     },

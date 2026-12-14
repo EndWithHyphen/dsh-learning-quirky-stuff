@@ -40,7 +40,7 @@ npm run release:metadata -- --repository https://github.com/YOUR_ACCOUNT/YOUR_RE
 先确认 npm 账号拥有包名的发布权限，再手工发布已经验证的 tarball：
 
 ```sh
-npm publish ./dist/releases/dsh-learning-quirky-stuff-4.6.0.tgz --access public --registry=https://registry.npmjs.org/
+npm publish ./dist/releases/dsh-learning-quirky-stuff-4.7.0.tgz --access public --registry=https://registry.npmjs.org/
 ```
 
 DSH 索引使用已发布的准确 npm 版本，包含作者、版本、兼容范围和来源。可交给选定的社区索引收录，也可将生成的索引放到 HTTPS 静态站点，让用户在 DSH 发现页添加索引源。实际 npm 发布完成前，不要发布宣称该版本已可安装的索引。
@@ -49,7 +49,7 @@ DSH 索引使用已发布的准确 npm 版本，包含作者、版本、兼容�
 
 社区收录与发布分开记录。`dsh-market/dsh-market` 的目录来自 `awesome-dsh-plugin/awesome-dsh-plugin`，投稿是 `data/plugins/<owner>__<repo>.yml` 的 PR，且新仓库需创建满一天。开放插件市场 `polang233/dsh-plugin-index` 使用插件收录 Issue。提交申请后仍需等待相应维护者审核，不能把“已提交”标成“已收录”。
 
-当前版本范围为 `>=0.2.2-rc.1 <0.3.0`；更高版本仍需验证，不能仅通过放宽版本号宣称兼容。
+当前版本范围为 `>=0.2.2-rc.1 <0.4.0-0`（0.3.x）；0.3.0-rc.2 已做运行时冒烟验证。0.3.0 正式版及更高版本发布后仍需复测，不能仅通过放宽版本号宣称兼容。
 
 ## 从 Git 安装
 

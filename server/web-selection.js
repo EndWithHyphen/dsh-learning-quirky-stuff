@@ -12,6 +12,7 @@ function selectionElements(board, kind, elementId, values, sourceUrl) {
       0,
     ) * size;
   const origin = nextWebCanvasPosition(board.scene);
+  const webSource = { title: values.source, url: sourceUrl };
   if (kind === 'excerpt')
     return [
       webCanvasElement({
@@ -19,15 +20,14 @@ function selectionElements(board, kind, elementId, values, sourceUrl) {
         ...origin,
         id: elementId,
         strokeColor: '#24382c',
-        link: sourceUrl,
-        customData: { studyboard: { webSource: { title: values.source } } },
+        customData: { studyboard: { webSource } },
       }),
     ];
   const layout = layoutLearningCard('quote', values, { width: 480, height: 0 }, 1, measure);
   return learningCardSkeleton(
     layout,
     origin,
-    { kind: 'quote', ownerId: elementId, values, sourceUrl, scale: 1 },
+    { kind: 'quote', ownerId: elementId, values, webSource, scale: 1 },
     randomUUID(),
   ).map(webCanvasElement);
 }

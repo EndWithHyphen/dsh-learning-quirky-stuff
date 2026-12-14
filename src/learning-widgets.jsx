@@ -20,6 +20,7 @@ import {
   convertibleQuoteSelection,
 } from './learning-card-data.js';
 import QuotePractice, { QuotePracticeEntry } from './quote-practice.jsx';
+import { focusQuote } from './quote-location.js';
 import { focusCanvas, isEditingCanvasText } from './canvas-shortcuts.js';
 const meta = (e) => e?.customData?.studyboard || {};
 const live = (elements) => elements.filter((e) => !e.isDeleted);
@@ -299,7 +300,7 @@ export default forwardRef(function LearningWidgets({ apiRef, rootRef, onError },
     const width = Math.min(640, Math.max(300, element.width || 480));
     if (partial) {
       place(
-        { kind: 'quote', values, sourceUrl: element.link },
+        { kind: 'quote', values, link: element.link, webSource: meta(element).webSource },
         { x: element.x, y: element.y + element.height + 24, width, height: 0 },
       );
       return;
@@ -309,7 +310,7 @@ export default forwardRef(function LearningWidgets({ apiRef, rootRef, onError },
     const card = makeElements(
       layout,
       { x: element.x, y: element.y },
-      { kind: 'quote', values, sourceUrl: element.link, scale: 1 },
+      { kind: 'quote', values, link: element.link, webSource: meta(element).webSource, scale: 1 },
       group,
     ).map((shape) => {
       const groups = [group, ...(element.groupIds || [])];
@@ -340,7 +341,7 @@ export default forwardRef(function LearningWidgets({ apiRef, rootRef, onError },
       .getSceneElementsIncludingDeleted()
       .flatMap((e) => (e.id === element.id ? card : [e]));
     commitElements(scene, card);
-    reveal(card);
+    focusQuote(api(), root(), meta(card[0]).widgetId);
     api().setToast({ message: '已转为金句，画布保存后加入「今日复习」' });
   }
   function place(formData, area) {
@@ -373,7 +374,8 @@ export default forwardRef(function LearningWidgets({ apiRef, rootRef, onError },
         values: formData.values,
         scale,
         ownerId: owner?.id,
-        sourceUrl: formData.sourceUrl,
+        link: formData.link,
+        webSource: formData.webSource,
       },
       groupId,
       old,
@@ -390,7 +392,8 @@ export default forwardRef(function LearningWidgets({ apiRef, rootRef, onError },
       created,
       old.map((e) => e.id),
     );
-    reveal(created);
+    if (formData.kind === 'quote') focusQuote(api(), root(), meta(created[0]).widgetId);
+    else reveal(created);
     drafts.current[formData.kind] = null;
     api().setToast({
       message:

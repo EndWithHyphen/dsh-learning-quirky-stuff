@@ -28,6 +28,57 @@ async function fixture(t) {
   };
   return { root, server, post };
 }
+
+test('Chrome 可选择客户端模板并查看报告版本，模板的编辑和出题设置留在 DSH', async (t) => {
+  const { server, post } = await fixture(t);
+  const { id } = server.connections.start(origin, { protocol: 2, secret });
+  await server.connections.approve(id);
+  const { token } = server.connections.poll(origin, { id, secret });
+  const call = (action) => post('/module', { action }, origin, token);
+  const common = { revision: 2, prompt: '所有总结的写法' };
+  const template = {
+    id: 'my-case',
+    name: '案例学习',
+    revision: 3,
+    prompt: '总结写法',
+    review: { limit: 2, kinds: ['apply'], prompt: '出题要求' },
+  };
+  const snapshot = { ...template, common };
+  server.moduleAction = async ({ action }) => {
+    if (action === 'features.get')
+      return { features: { preview: true }, summaryTemplates: [template], summaryTemplateCommon: common };
+    if (action === 'materials.get') return { studyReport: { template: snapshot } };
+    assert.fail('浏览器请求不应进入客户端模板管理');
+  };
+  const options = (await call('features.get')).value.value;
+  assert.deepEqual(
+    options.summaryTemplateOptions.find((item) => item.id === template.id),
+    { id: 'my-case', name: '案例学习' },
+  );
+  assert(!('summaryTemplates' in options) && !('summaryTemplateCommon' in options));
+  const report = (await call('materials.get')).value.value.studyReport;
+  assert.deepEqual(report.template, {
+    id: 'my-case',
+    name: '案例学习',
+    revision: 3,
+    common: { revision: 2 },
+  });
+  assert.equal(snapshot.review.prompt, '出题要求');
+  for (const action of [
+    'summaryTemplates.get',
+    'summaryTemplates.update',
+    'summaryTemplates.draftPrompt',
+    'summaryTemplates.preview',
+    'summaryTemplates.previewStatus',
+    'summaryTemplates.closePreview',
+    'features.update',
+  ]) {
+    const result = await call(action);
+    assert.equal(result.status, 400);
+    assert.match(result.value.error, /浏览器不支持/);
+  }
+});
+
 test('浏览器连接必须由 DSH 确认，令牌只交给原扩展及原请求，撤销后立即失效', async (t) => {
   const { server, post, root } = await fixture(t);
   assert.equal((await post('/pair/start', { protocol: 2, secret }, 'https://example.test')).status, 403);

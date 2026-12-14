@@ -1,4 +1,5 @@
 import { INFOGRAPHIC_SCHEMA, normalizeInfographics } from './shared/infographics.js';
+import { templateQuestions } from './shared/template-review.js';
 const str = { type: 'string' };
 const arr = (items) => ({ type: 'array', items });
 const object = (properties) => ({
@@ -66,7 +67,7 @@ const clean = (s) =>
     .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^>\s?/gm, '');
-export function parseStudy(raw) {
+export function parseStudy(raw, review) {
   const value =
     typeof raw === 'string'
       ? JSON.parse(
@@ -80,7 +81,7 @@ export function parseStudy(raw) {
     !value ||
     typeof value !== 'object' ||
     !Array.isArray(value.concepts) ||
-    !Array.isArray(value.questions)
+    (review?.limit !== 0 && !Array.isArray(value.questions))
   )
     throw new Error('模型没有返回完整的学习结构，请重试');
   const concepts = value.concepts
@@ -138,8 +139,7 @@ export function parseStudy(raw) {
       };
     })
     .filter((d) => d.nodes.length > 1 && d.title);
-  const questions = value.questions
-    .slice(0, 8)
+  const questions = templateQuestions(value.questions, review, 8)
     .map((q, i) => ({
       id: `q${i + 1}`,
       kind: ['recall', 'apply', 'explain'].includes(q.kind) ? q.kind : 'recall',

@@ -14,9 +14,9 @@ const paths = {
   line: 'M3 12h18',
   text: 'M4 5h16 M12 5v15 M8 20h8',
   image: 'M3 3h18v18H3z M3 16l5-5 5 5 3-3 5 5 M16 7h.01',
-  frame: 'M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5',
+  frame: 'M4 4.5h16v15H4z M4 9h16 M7 6.8h3',
   lock: 'M6 10h12v11H6z M8 10V6a4 4 0 018 0v4',
-  fit: 'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',
+  fit: 'M3.5 3.5l6 6 M5 9.5h4.5V5 M20.5 3.5l-6 6 M19 9.5h-4.5V5 M3.5 20.5l6-6 M5 14.5h4.5V19 M20.5 20.5l-6-6 M19 14.5h-4.5V19',
   pen: 'M7 20l3-8 7-9 4 4-9 7z M10 12l2 2',
 };
 const hints = {
@@ -108,10 +108,17 @@ export default function CanvasTools({ apiRef, rootRef, onFit, onConvertQuote, ch
           <button
             type="button"
             key={type}
+            className={type === 'fit' ? 'study-tool-fit' : undefined}
             aria-label={label}
             aria-keyshortcuts={key.split(' / ')[0] || undefined}
             aria-pressed={
-              type === 'lock' ? state.locked : type === 'pen' ? state.penMode : state.type === type
+              type === 'fit'
+                ? undefined
+                : type === 'lock'
+                  ? state.locked
+                  : type === 'pen'
+                    ? state.penMode
+                    : state.type === type
             }
             onMouseEnter={() => setHover(type)}
             onMouseLeave={() => setHover(null)}
@@ -151,6 +158,7 @@ export default function CanvasTools({ apiRef, rootRef, onFit, onConvertQuote, ch
             >
               <path d={paths[type]} />
             </svg>
+            {type === 'fit' && <span className="study-fit-label">全览</span>}
           </button>
         ))}
       </div>

@@ -98,6 +98,7 @@ export class ModelGateway {
     let value;
     try {
       value = parseJson(result.text);
+      if (options.normalize) value = options.normalize(value);
       validateShape(value, options.schema);
     } catch (error) {
       throw new Error('模型返回的结构不完整，请重试。' + error.message);
